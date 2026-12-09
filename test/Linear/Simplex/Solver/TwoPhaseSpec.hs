@@ -986,6 +986,21 @@ spec = do
       cases
 
   describe "constant constraints" $ do
+    it "keeps the objective variable's id off a variable that only occurs in a constant constraint" $ do
+      -- x7 only occurs in the tautology 0 * x7 <= 1, which phase one drops. The
+      -- four remaining rows need ids 2 to 6 for their slack and artificial
+      -- variables, so the objective variable used to get id 7 and its value, -1,
+      -- was reported as the value of the non-negative x7.
+      let domainMap = VarDomainMap (M.fromList [(1, nonNegative), (7, nonNegative)])
+          x1 = M.singleton 1 1
+          objective = Max (M.singleton 1 (-1))
+          constraints = [LEQ (M.singleton 7 0) 1, GEQ x1 1, LEQ x1 10, LEQ x1 11, LEQ x1 12]
+      result <- solveWith domainMap [objective] constraints
+      expectOptimalValues result $ \values -> do
+        M.findWithDefault 0 1 values `shouldBe` 1
+        M.findWithDefault 0 7 values `shouldSatisfy` (>= 0)
+        computeObjective objective values `shouldBe` (-1)
+
     describe "accepts constant tautologies" $ do
       mapM_
         ( \constraint ->
