@@ -996,10 +996,33 @@ spec = do
           objective = Max (M.singleton 1 (-1))
           constraints = [LEQ (M.singleton 7 0) 1, GEQ x1 1, LEQ x1 10, LEQ x1 11, LEQ x1 12]
       result <- solveWith domainMap [objective] constraints
-      expectOptimalValues result $ \values -> do
-        M.findWithDefault 0 1 values `shouldBe` 1
-        M.findWithDefault 0 7 values `shouldSatisfy` (>= 0)
-        computeObjective objective values `shouldBe` (-1)
+      expectOptimal objective (M.fromList [(1, 1)]) (-1) result
+
+    it "keeps the objective variable's id off the fresh variable of a shifted variable in a constant constraint" $ do
+      -- x7 >= 3 is shifted onto the fresh x8, which like x7 only occurs in the
+      -- dropped tautology. The five remaining rows need ids 2 to 7 for their slack
+      -- and artificial variables, so the objective variable used to get id 8 and
+      -- its value, -1, was read back as x8, reporting x7 = -1 + 3 = 2, below its
+      -- lower bound.
+      let domainMap = VarDomainMap (M.fromList [(1, nonNegative), (7, lowerBoundOnly 3)])
+          x1 = M.singleton 1 1
+          objective = Max (M.singleton 1 (-1))
+          constraints = [LEQ (M.singleton 7 0) 1, GEQ x1 1, LEQ x1 10, LEQ x1 11, LEQ x1 12, LEQ x1 13]
+      result <- solveWith domainMap [objective] constraints
+      expectOptimal objective (M.fromList [(1, 1), (7, 3)]) (-1) result
+
+    it "allocates slack, artificial and objective ids above a variable that only occurs in a constant constraint" $ do
+      -- The same rows as the first test of this block: the ids used to be 2 to 5
+      -- for the slack variables, 6 for the artificial one and 7 for the objective.
+      let x1 = M.singleton 1 1
+          constraints = [LEQ (M.singleton 7 0) 1, GEQ x1 1, LEQ x1 10, LEQ x1 11, LEQ x1 12]
+      mFeasibleSystem <- runNoLoggingT $ findFeasibleSolution constraints
+      case mFeasibleSystem of
+        Just feasible -> do
+          feasible.slackVars `shouldSatisfy` (\vars -> not (null vars) && all (> 7) vars)
+          feasible.artificialVars `shouldSatisfy` (\vars -> not (null vars) && all (> 7) vars)
+          feasible.objectiveVar `shouldSatisfy` (> 7)
+        Nothing -> expectationFailure "x₁ = 1 satisfies every constraint"
 
     describe "accepts constant tautologies" $ do
       mapM_
