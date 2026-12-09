@@ -77,7 +77,7 @@ data GeneratedLP = GeneratedLP
 -- variable.
 lpDomainMap :: GeneratedLP -> VarDomainMap
 lpDomainMap lp =
-  VarDomainMap (M.fromList (zip [1 .. lp.lpNumVars] [boundedRange lo hi | (lo, hi) <- lp.lpBounds]))
+  VarDomainMap (M.fromList (zip [1 .. fromIntegral lp.lpNumVars] [boundedRange lo hi | (lo, hi) <- lp.lpBounds]))
 
 -- | A case for the independence property: one system and two objectives to
 -- compare.
@@ -275,7 +275,7 @@ isFeasiblePoint lp varMap =
 bruteForceVertices :: GeneratedLP -> [VarLitMap]
 bruteForceVertices lp = nub (filter (isFeasiblePoint lp) candidates)
   where
-    vars = [1 .. lp.lpNumVars]
+    vars = [1 .. fromIntegral lp.lpNumVars]
     candidates =
       [ M.fromList (zip vars values)
       | combo <- subsetsOfSize (lp.lpNumVars) (hyperplanes lp)
@@ -428,7 +428,7 @@ genObjective vars = do
 genSystem :: Gen (Int, [(SimplexNum, SimplexNum)], [PolyConstraint])
 genSystem = do
   numVars <- choose (1, maxGeneratedVars)
-  let vars = [1 .. numVars]
+  let vars = [1 .. fromIntegral numVars]
   bounds <- vectorOf numVars genDomain
   numConstraints <- choose (0, maxGeneratedConstraints)
   constraints <- vectorOf numConstraints (genConstraint vars)
@@ -438,7 +438,7 @@ genLP :: Gen GeneratedLP
 genLP = do
   (numVars, bounds, constraints) <- genSystem
   numObjectives <- choose (1, 3)
-  objectives <- vectorOf numObjectives (genObjective [1 .. numVars])
+  objectives <- vectorOf numObjectives (genObjective [1 .. fromIntegral numVars])
   pure (mkLP numVars bounds objectives constraints)
 
 -- | A system with two objective functions and a non-empty feasible region, for
@@ -447,7 +447,7 @@ genLP = do
 genLPWithTwoObjectives :: Gen (GeneratedLP, ObjectiveFunction, ObjectiveFunction)
 genLPWithTwoObjectives = do
   (numVars, bounds, constraints) <- genSystem
-  let vars = [1 .. numVars]
+  let vars = [1 .. fromIntegral numVars]
   o1 <- genObjective vars
   o2 <- genObjective vars
   let lp = mkLP numVars bounds [o1, o2] constraints
@@ -486,7 +486,7 @@ padConstraints lp =
         )
     padding =
       [ LEQ (M.singleton v 1) hi
-      | (v, (_, hi)) <- zip [1 .. lp.lpNumVars] lp.lpBounds
+      | (v, (_, hi)) <- zip [1 .. fromIntegral lp.lpNumVars] lp.lpBounds
       , v `Set.notMember` mentioned
       ]
 
@@ -514,8 +514,8 @@ restrictToVars n lp =
     lp
       { lpNumVars = n
       , lpBounds = take n (lpBounds lp)
-      , lpObjectives = [obj | obj <- lpObjectives lp, all (<= n) (M.keys (obj.objective))]
-      , lpConstraints = [c | c <- lpConstraints lp, all (<= n) (M.keys c.lhs)]
+      , lpObjectives = [obj | obj <- lpObjectives lp, all (<= fromIntegral n) (M.keys (obj.objective))]
+      , lpConstraints = [c | c <- lpConstraints lp, all (<= fromIntegral n) (M.keys c.lhs)]
       }
 
 removeAt :: Int -> [a] -> [a]

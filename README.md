@@ -10,11 +10,11 @@ The `Linear.Simplex.Solver.TwoPhase` module contains phase-one feasibility
 search, phase-two optimization, and a convenience `twoPhaseSimplex` entrypoint
 that runs both phases.
 
-Variables are identified by positive `Int` values, and all numeric values use
-`Rational`:
+Variables are identified by `Natural` values (natural numbers, 0 included), and
+all numeric values use `Rational`:
 
 ```haskell
-type Var = Int
+type Var = Natural
 type SimplexNum = Rational
 type VarLitMapSum = Map Var SimplexNum
 ```
