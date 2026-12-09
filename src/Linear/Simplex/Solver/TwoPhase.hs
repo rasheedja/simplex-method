@@ -108,7 +108,7 @@ contradictingConstantConstraints =
   filter isContradiction . filter isConstantConstraint . simplifySystem
 
 -- | Find a feasible solution for the given system of 'PolyConstraint's by performing the first phase of the two-phase simplex method
---  All variables in the 'PolyConstraint' must be positive.
+--  Variable ids in the 'PolyConstraint' are natural numbers, 0 included.
 --  Slack and artificial variables are allocated above every variable in the given reserved set as well as every variable
 --  in the constraints, so a variable that only appears in an objective function never shares an id with them.
 --  If the system is infeasible, return 'Nothing'
