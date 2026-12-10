@@ -1607,13 +1607,24 @@ spec = do
 
       it "Min x₀ with x₀ ≥ -7 (variable id 0 is the only variable)" $ do
         -- Id 0 is a valid variable id. Here it is also the largest id of the
-        -- system, so the fresh variables of its Split and the slack variable are
-        -- allocated above a real id 0, the same value an empty system defaults to.
+        -- system, so the fresh variables of its Split are allocated above a real
+        -- id 0, the same value an empty system defaults to.
         let obj = Min (M.fromList [(0, 1)])
             constraints = [GEQ (M.fromList [(0, 1)]) (-7)]
             domainMap = VarDomainMap $ M.fromList [(0, unbounded)]
         actualResult <- solveWith domainMap [obj] constraints
         expectOptimal obj (M.fromList [(0, -7)]) (-7) actualResult
+
+      it "Max x₀ with 2x₀ ≤ 10, x₀ ≥ 0 (variable id 0 is the only variable)" $ do
+        -- A non-negative variable needs no fresh variable, so phase one sees a
+        -- real largest id of 0 and must allocate the slack variable above it.
+        -- The coefficient 2 matters: with coefficient 1, a slack variable that
+        -- took id 0 would give the right answer by accident.
+        let obj = Max (M.fromList [(0, 1)])
+            constraints = [LEQ (M.fromList [(0, 2)]) 10]
+            domainMap = VarDomainMap $ M.fromList [(0, nonNegative)]
+        actualResult <- solveWith domainMap [obj] constraints
+        expectOptimal obj (M.fromList [(0, 5)]) 5 actualResult
 
     describe "Two variable systems with unbounded variables" $ do
       it "Max x₁ + x₂ with unbounded vars, -5 ≤ x₁ ≤ 5, -3 ≤ x₂ ≤ 7" $ do
