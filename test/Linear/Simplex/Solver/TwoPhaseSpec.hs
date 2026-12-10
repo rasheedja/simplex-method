@@ -1609,6 +1609,15 @@ spec = do
         actualResult <- solveWith domainMap [obj] constraints
         expectOptimal obj (M.fromList [(0, -7)]) (-7) actualResult
 
+      it "Max x₀ with 2x₀ ≤ 10, x₀ ≥ 0 (variable id 0 is the only variable)" $ do
+        -- x₀ needs no fresh variable, so 0 is the largest id phase one sees and
+        -- the slack variable gets id 1.
+        let obj = Max (M.fromList [(0, 1)])
+            constraints = [LEQ (M.fromList [(0, 2)]) 10]
+            domainMap = VarDomainMap $ M.fromList [(0, nonNegative)]
+        actualResult <- solveWith domainMap [obj] constraints
+        expectOptimal obj (M.fromList [(0, 5)]) 5 actualResult
+
     describe "Two variable systems with unbounded variables" $ do
       it "Max x₁ + x₂ with unbounded vars, -5 ≤ x₁ ≤ 5, -3 ≤ x₂ ≤ 7" $ do
         let obj = Max (M.fromList [(1, 1), (2, 1)])
