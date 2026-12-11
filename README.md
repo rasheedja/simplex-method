@@ -66,7 +66,7 @@ The main entrypoint is:
 
 ```haskell
 twoPhaseSimplex ::
-  (MonadIO m, MonadLogger m) =>
+  (MonadLogger m) =>
   VarDomainMap ->
   [ObjectiveFunction] ->
   [PolyConstraint] ->
@@ -111,25 +111,44 @@ computeObjective :: ObjectiveFunction -> Map Var Rational -> Rational
 
 ## Phase One And Phase Two
 
-The lower-level phase functions do not apply `VarDomainMap` transformations.
-Use them when the system is already in the non-negative variable space expected
-by simplex, or call `twoPhaseSimplex` when solving a problem with variable
-domain metadata.
+The lower-level phase functions do not apply `VarDomainMap` transformations:
+every variable is taken to be non-negative. Use them when the system is
+already in that form, or call `twoPhaseSimplex` when solving a problem with
+variable domain metadata.
 
-For lower-level usage, phase one is exposed as:
+Phase one finds a feasible system:
 
 ```haskell
 findFeasibleSolution ::
-  (MonadIO m, MonadLogger m) =>
+  (MonadLogger m) =>
+  [PolyConstraint] ->
+  m (Maybe FeasibleSystem)
+
+findFeasibleSolutionReserving ::
+  (MonadLogger m) =>
+  Set Var ->
   [PolyConstraint] ->
   m (Maybe FeasibleSystem)
 ```
 
-Phase two can optimize a feasible system:
+Phase one gives ids to its own slack, artificial and objective variables,
+above every id it knows of. `findFeasibleSolution` knows the variables of the
+constraints only. Use it to decide feasibility, or when every objective you
+will optimise mentions only variables of the constraints. When an objective
+may mention a variable that is in no constraint, use
+`findFeasibleSolutionReserving` and pass the variables of the objectives, so
+that phase one keeps its own ids off them:
+
+```haskell
+let reserved = collectAllVars objectives []
+mFeasibleSystem <- findFeasibleSolutionReserving reserved constraints
+```
+
+Phase two optimises one objective over a feasible system:
 
 ```haskell
 optimizeFeasibleSystem ::
-  (MonadIO m, MonadLogger m) =>
+  (MonadLogger m) =>
   ObjectiveFunction ->
   FeasibleSystem ->
   m OptimisationOutcome
@@ -138,6 +157,17 @@ optimizeFeasibleSystem ::
 For an `Optimal` outcome the map holds variable values only. The slack and
 artificial variables and the solver's objective variable are left out; use
 `computeObjective` for the objective value.
+
+`optimizeFeasibleSystem` calls `error` when the objective has a nonzero
+coefficient on an id that the feasible system uses for a slack, artificial
+or objective variable. That is the case `findFeasibleSolutionReserving`
+exists to prevent. A key with coefficient 0 is accepted on any id: it does
+not change the objective.
+
+The objective must be in the variables of the feasible system. The
+`feasibleSystem` of a `SimplexResult` is in the transformed variables, so an
+objective in your own variables is only valid for it when no variable was
+shifted, split or fixed.
 
 ## Example
 
