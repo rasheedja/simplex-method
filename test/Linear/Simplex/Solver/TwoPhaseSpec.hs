@@ -106,7 +106,7 @@ spec = do
       actual <- withinTimeout $ runNoLoggingT $ twoPhaseSimplex domainMap objectives constraints
       case actual of
         Nothing -> expectationFailure "Solver timed out after five seconds on the bounded cycling LP"
-        Just (SimplexResult (Just _) results) -> do
+        Just (SimplexResult (Just _) results _ _) -> do
           map (.objectiveFunction) results `shouldBe` objectives
           -- The second constraint implies d >= b - 3a + 2c, hence
           -- z <= b - 30a - 42c <= 1. (a,b,c,d,z)=(0,1,0,1,1)
@@ -192,7 +192,7 @@ spec = do
             ]
       actual <- withinTimeout $ runNoLoggingT $ twoPhaseSimplex domains objectives cornerConstraints
       case actual of
-        Just (SimplexResult (Just feasible) results) -> do
+        Just (SimplexResult (Just feasible) results _ _) -> do
           -- x1,x2 >= 1 and x1+x2 <= 2 force the unique point (1,1).
           -- A residual artificial basic must not relax either lower bound.
           map (.objectiveFunction) results `shouldBe` objectives
@@ -219,7 +219,7 @@ spec = do
             ]
       actual <- withinTimeout $ runNoLoggingT $ twoPhaseSimplex domains objectives redundantEqualities
       case actual of
-        Just (SimplexResult (Just feasible) results) -> do
+        Just (SimplexResult (Just feasible) results _ _) -> do
           M.size (M.delete feasible.objectiveVar feasible.dict) `shouldBe` 1
           map (.objectiveFunction) results `shouldBe` objectives
           mapM_
@@ -270,10 +270,10 @@ spec = do
       -- with logging switched off has to solve the problem identically.
       let result = runIdentity $ runNoLoggingT $ twoPhaseSimplex domainMap [obj] constraints
       case result of
-        SimplexResult (Just _) [ObjectiveResult _ (Optimal varMap)] -> do
+        SimplexResult (Just _) [ObjectiveResult _ (Optimal varMap)] _ _ -> do
           varMap `shouldBe` M.fromList [(1, 3), (2, 4)]
           computeObjective obj varMap `shouldBe` 29
-        SimplexResult Nothing _ -> expectationFailure "Expected optimal but got infeasible"
+        SimplexResult Nothing _ _ _ -> expectationFailure "Expected optimal but got infeasible"
         _ -> expectationFailure $ "Unexpected result from the pure solver run: " ++ show result
 
     it "logs one line per pivot at Info with no dictionary dumps" $ do
@@ -288,8 +288,8 @@ spec = do
       -- mention the row type.
       infoLines `shouldSatisfy` all (not . Text.isInfixOf "DictValue")
       case result of
-        SimplexResult (Just _) [ObjectiveResult _ (Optimal varMap)] -> varMap `shouldBe` M.fromList [(1, 3), (2, 4)]
-        SimplexResult Nothing _ -> expectationFailure "Expected optimal but got infeasible"
+        SimplexResult (Just _) [ObjectiveResult _ (Optimal varMap)] _ _ -> varMap `shouldBe` M.fromList [(1, 3), (2, 4)]
+        SimplexResult Nothing _ _ _ -> expectationFailure "Expected optimal but got infeasible"
         _ -> expectationFailure $ "Unexpected result from the logged run: " ++ show result
 
   describe "twoPhaseSimplex" $ do
@@ -1078,7 +1078,7 @@ spec = do
         ( \constraint ->
             it (show constraint ++ " is infeasible") $ do
               result <- runNoLoggingT $ twoPhaseSimplex (VarDomainMap M.empty) [] [constraint]
-              result `shouldBe` SimplexResult Nothing []
+              (result.feasibleSystem, result.objectiveResults) `shouldBe` (Nothing, [])
         )
         [LEQ M.empty (-1), GEQ M.empty 1, EQ M.empty 1, EQ M.empty (-1)]
 
@@ -1099,7 +1099,7 @@ spec = do
     it "treats an explicit zero coefficient as a constant constraint" $ do
       let domainMap = VarDomainMap $ M.singleton 1 nonNegative
       result <- runNoLoggingT $ twoPhaseSimplex domainMap [] [LEQ (M.singleton 1 0) (-1)]
-      result `shouldBe` SimplexResult Nothing []
+      (result.feasibleSystem, result.objectiveResults) `shouldBe` (Nothing, [])
 
     it "finds a feasible system for a single constant tautology without throwing" $ do
       actual <- runNoLoggingT $ findFeasibleSolution [LEQ M.empty 1]
@@ -1297,8 +1297,8 @@ spec = do
       actualResult2 <- solveWith domainMap2 [obj] constraints
       -- Both should produce the same optimal solution with x₁=3, x₂=4
       case (actualResult1, actualResult2) of
-        ( SimplexResult (Just _) [ObjectiveResult _ (Optimal varMap1)]
-          , SimplexResult (Just _) [ObjectiveResult _ (Optimal varMap2)]
+        ( SimplexResult (Just _) [ObjectiveResult _ (Optimal varMap1)] _ _
+          , SimplexResult (Just _) [ObjectiveResult _ (Optimal varMap2)] _ _
           ) -> do
             varMap1 `shouldBe` M.fromList [(1, 3), (2, 4)]
             varMap1 `shouldBe` varMap2
@@ -1398,12 +1398,12 @@ spec = do
       actualResult <- solveWith domainMap [obj] constraints
       expectOptimal obj (M.fromList [(1, 4), (2, 1)]) 4 actualResult
       case actualResult of
-        SimplexResult (Just feasibleSystem) _ -> do
+        SimplexResult (Just feasibleSystem) _ _ _ -> do
           -- x₂ = 1 leaves x₁ <= 4 and x₁ <= 10, both bounded rows with no
           -- artificial variable, and no row mentions the fixed variable.
           feasibleSystem.artificialVars `shouldBe` []
           mapM_ (\row -> row.varMapSum `shouldSatisfy` M.notMember 2) (M.elems feasibleSystem.dict)
-        SimplexResult Nothing _ -> expectationFailure "Expected a feasible system"
+        SimplexResult Nothing _ _ _ -> expectationFailure "Expected a feasible system"
 
     it "reports infeasibility when a fixed value contradicts a constraint" $ do
       -- x₂ = 7 but x₂ <= 5 leaves the constant contradiction 0 <= -2.
@@ -1411,7 +1411,7 @@ spec = do
           constraints = [LEQ (M.singleton 2 1) 5]
           domainMap = VarDomainMap $ M.singleton 2 (boundedRange 7 7)
       actualResult <- solveWith domainMap [obj] constraints
-      actualResult `shouldBe` SimplexResult Nothing []
+      (actualResult.feasibleSystem, actualResult.objectiveResults) `shouldBe` (Nothing, [])
 
     it "optimizes an objective that only mentions a fixed variable" $ do
       let obj = Max (M.singleton 2 1)
@@ -2427,7 +2427,7 @@ spec = do
     it "give the same optima as before" $ do
       actualResult <- runNoLoggingT $ twoPhaseSimplex domainMap objectives constraints
       case actualResult of
-        SimplexResult _ [ObjectiveResult minObj (Optimal minVals), ObjectiveResult maxObj (Optimal maxVals)] -> do
+        SimplexResult _ [ObjectiveResult minObj (Optimal minVals), ObjectiveResult maxObj (Optimal maxVals)] _ _ -> do
           computeObjective minObj minVals `shouldBe` (3 % 10)
           computeObjective maxObj maxVals `shouldBe` (1 % 2)
         _ -> expectationFailure "Expected optimal results for both objectives"
@@ -2926,7 +2926,7 @@ spec = do
             ]
       result <- solveNonNeg [obj1, obj2] constraints
       -- Infeasible, and no objective results
-      result `shouldBe` SimplexResult Nothing []
+      (result.feasibleSystem, result.objectiveResults) `shouldBe` (Nothing, [])
 
     it "optimizes Max and Min of same function over feasible region" $ do
       -- Feasible region: 0 ≤ x₁ ≤ 10
@@ -3056,13 +3056,13 @@ spec = do
     it "reports an unbounded objective through twoPhaseSimplex" $ do
       actual <- runNoLoggingT $ twoPhaseSimplex bothNonNegative [unboundedObjective] [constraint]
       case actual of
-        SimplexResult (Just _) [ObjectiveResult _ Unbounded] -> pure ()
+        SimplexResult (Just _) [ObjectiveResult _ Unbounded] _ _ -> pure ()
         result -> expectationFailure $ "Expected a feasible system with an unbounded objective, got " ++ show result
 
     it "still returns the optimum when the objective only uses constrained variables" $ do
       actual <- runNoLoggingT $ twoPhaseSimplex bothNonNegative [Max (M.singleton 1 1)] [constraint]
       case actual of
-        SimplexResult (Just _) [ObjectiveResult _ (Optimal varVals)] ->
+        SimplexResult (Just _) [ObjectiveResult _ (Optimal varVals)] _ _ ->
           M.lookup 1 varVals `shouldBe` Just 1
         result -> expectationFailure $ "Expected the optimum x₁ = 1, got " ++ show result
 
@@ -3070,7 +3070,7 @@ spec = do
       let objectives = [Max (M.singleton 1 1), unboundedObjective]
       actual <- runNoLoggingT $ twoPhaseSimplex bothNonNegative objectives [constraint]
       case actual of
-        SimplexResult (Just _) [ObjectiveResult _ firstOutcome, ObjectiveResult _ secondOutcome] -> do
+        SimplexResult (Just _) [ObjectiveResult _ firstOutcome, ObjectiveResult _ secondOutcome] _ _ -> do
           case firstOutcome of
             Optimal varVals -> M.findWithDefault 0 1 varVals `shouldBe` 1
             Unbounded -> expectationFailure "The constraint bounds the first objective"
@@ -3082,3 +3082,217 @@ spec = do
       case mfs of
         Just feasible -> feasible.slackVars `shouldSatisfy` (\vars -> not (null vars) && all (> 5) vars)
         Nothing -> expectationFailure "A single constraint x₁ <= 1 is feasible"
+
+  describe "the transforms and original variables of a SimplexResult" $ do
+    let x1 = M.singleton 1 1
+        x2 = M.singleton 2 1
+        sumBoth = M.fromList [(1, 1), (2, 1)]
+        domains = VarDomainMap . M.fromList
+        -- The README's function: optimise a further objective over the feasible
+        -- system of a result, then map the outcome back to the original variables.
+        optimizeFurther :: SimplexResult -> ObjectiveFunction -> IO (Maybe OptimisationOutcome)
+        optimizeFurther result furtherObjective
+          | not (M.keysSet furtherObjective.objective `Set.isSubsetOf` result.originalVars) =
+              error "optimizeFurther: the objective mentions a variable the problem never had"
+          | otherwise = withoutCheck result furtherObjective
+        -- Its three steps without its check, to pin what the check is for.
+        withoutCheck :: SimplexResult -> ObjectiveFunction -> IO (Maybe OptimisationOutcome)
+        withoutCheck result furtherObjective =
+          runNoLoggingT $
+            traverse
+              ( \feasibleSystem -> do
+                  let transformedObjective = foldr applyTransformToObjective furtherObjective result.transforms
+                  outcome <- optimizeFeasibleSystem transformedObjective feasibleSystem
+                  pure $ postprocess result.originalVars result.transforms outcome
+              )
+              result.feasibleSystem
+        everyKindDomains = domains [(2, boundedRange 1 4), (3, boundedRange 2 2), (4, boundedRange 0 9), (5, nonNegative)]
+        everyKindObjectives = [Max sumBoth, Min (M.singleton 4 1)]
+        everyKindConstraints =
+          [ LEQ (M.fromList [(1, 1), (2, 1), (3, 1), (4, 1), (5, 1)]) 12
+          , GEQ (M.fromList [(1, 1), (5, -1)]) (-3)
+          ]
+
+    it "are what preprocess and collectAllVars give" $ do
+      -- x1 is unbounded, x2 is in [1, 4], x3 is fixed at 2, x4 is in [0, 9], x5 >= 0.
+      let vars = collectAllVars everyKindObjectives everyKindConstraints
+          (_, _, transforms) = preprocess vars everyKindObjectives everyKindDomains everyKindConstraints
+      result <- solveWith everyKindDomains everyKindObjectives everyKindConstraints
+      result.feasibleSystem `shouldSatisfy` isJust
+      result.originalVars `shouldBe` vars
+      result.transforms `shouldBe` transforms
+      result.originalVars `shouldBe` Set.fromList [1, 2, 3, 4, 5]
+      result.transforms `shouldBe` [Split 1 7 8, Shift 2 6 1, AddUpperBound 2 4, Fix 3 2, AddUpperBound 4 9]
+
+    it "are filled in when phase one finds the problem infeasible" $ do
+      -- x1 >= 2 and x1 <= 1. x2 is in the objective only.
+      result <- solveWith (domains [(1, lowerBoundOnly 2), (2, nonNegative)]) [Max sumBoth] [LEQ x1 1]
+      result `shouldBe` SimplexResult Nothing [] [Shift 1 3 2] (Set.fromList [1, 2])
+
+    it "are filled in when a fixed value contradicts a constraint" $ do
+      -- x2 = 7 and x2 <= 5.
+      result <- solveWith (domains [(2, boundedRange 7 7)]) [Max x2] [LEQ x2 5]
+      result `shouldBe` SimplexResult Nothing [] [Fix 2 7] (Set.singleton 2)
+
+    describe "optimising a further objective with them gives what twoPhaseSimplex gives for it" $ do
+      mapM_
+        ( \(name, domainMap, constraints, firstObjectives, furtherObjective, expected) ->
+            it name $ do
+              first <- solveWith domainMap firstObjectives constraints
+              both <- solveWith domainMap (firstObjectives ++ [furtherObjective]) constraints
+              further <- optimizeFurther first furtherObjective
+              further `shouldBe` expected
+              map (.outcome) both.objectiveResults
+                `shouldBe` map (.outcome) first.objectiveResults ++ maybe [] pure further
+        )
+        [
+          ( "with no transform"
+          , domains [(1, nonNegative), (2, nonNegative)]
+          , [LEQ sumBoth 4, LEQ x1 3]
+          , [Max x1]
+          , Max x2
+          , Just (Optimal (M.fromList [(2, 4)]))
+          )
+        ,
+          ( "with an upper bound"
+          , domains [(1, boundedRange 0 3), (2, nonNegative)]
+          , [LEQ sumBoth 4]
+          , [Max x1]
+          , Max (M.fromList [(1, 1), (2, 2)])
+          , Just (Optimal (M.fromList [(2, 4)]))
+          )
+        ,
+          ( "with shifted variables"
+          , domains [(1, lowerBoundOnly 1), (2, lowerBoundOnly (-2))]
+          , [LEQ sumBoth 4]
+          , [Max x1]
+          , Min (M.fromList [(1, 1), (2, 3)])
+          , Just (Optimal (M.fromList [(1, 1), (2, -2)]))
+          )
+        ,
+          ( "with a shifted variable that has an upper bound"
+          , domains [(1, boundedRange 1 3), (2, nonNegative)]
+          , [LEQ sumBoth 5]
+          , [Min x2]
+          , Max (M.fromList [(1, -1), (2, 1)])
+          , Just (Optimal (M.fromList [(1, 1), (2, 4)]))
+          )
+        ,
+          ( "with split variables"
+          , domains []
+          , [LEQ sumBoth 5, LEQ (M.fromList [(1, 1), (2, -1)]) 1]
+          , [Max x1]
+          , Max (M.fromList [(1, 2), (2, 1)])
+          , Just (Optimal (M.fromList [(1, 3), (2, 2)]))
+          )
+        ,
+          ( "with a split variable that has an upper bound"
+          , domains [(1, upperBoundOnly 3), (2, nonNegative)]
+          , [GEQ (M.fromList [(1, 1), (2, -1)]) (-4)]
+          , [Max x1]
+          , Max x2
+          , Just (Optimal (M.fromList [(1, 3), (2, 7)]))
+          )
+        ,
+          ( "with a fixed variable"
+          , domains [(1, nonNegative), (2, boundedRange 2 2)]
+          , [LEQ sumBoth 5]
+          , [Max x1]
+          , Max x2
+          , Just (Optimal (M.fromList [(2, 2)]))
+          )
+        ,
+          ( "with every kind of transform at once"
+          , everyKindDomains
+          , everyKindConstraints
+          , everyKindObjectives
+          , Min (M.fromList [(1, 1), (2, -1), (3, 5), (4, 0), (5, 2)])
+          , Just (Optimal (M.fromList [(1, -3), (2, 4), (3, 2)]))
+          )
+        ,
+          ( "when the further objective is unbounded"
+          , domains []
+          , [LEQ sumBoth 5, LEQ (M.fromList [(1, 1), (2, -1)]) 1]
+          , [Max x1]
+          , Min x1
+          , Just Unbounded
+          )
+        ,
+          ( "when the first call had no objective"
+          , domains [(1, lowerBoundOnly 2)]
+          , [LEQ x1 5]
+          , []
+          , Min x1
+          , Just (Optimal (M.fromList [(1, 2)]))
+          )
+        ,
+          ( "when the further objective has coefficient zero on a shifted variable"
+          , domains [(1, lowerBoundOnly 2), (2, lowerBoundOnly 1)]
+          , [LEQ sumBoth 6]
+          , [Max x1]
+          , Max (M.fromList [(1, 0), (2, 1)])
+          , Just (Optimal (M.fromList [(1, 2), (2, 4)]))
+          )
+        ,
+          ( "when the problem is infeasible"
+          , domains [(1, lowerBoundOnly 2)]
+          , [LEQ x1 1]
+          , [Max x1]
+          , Min x1
+          , Nothing
+          )
+        ]
+
+    describe "a further objective that mentions a variable the problem never had" $ do
+      -- x1 >= 2 and x1 <= 5. The shifted x1 takes id 2, the slack variable id 3
+      -- and the objective variable id 4.
+      let solveShifted = solveWith (domains [(1, lowerBoundOnly 2)]) [Max x1] [LEQ x1 5]
+          notOriginal = errorCall "optimizeFurther: the objective mentions a variable the problem never had"
+          rejection =
+            errorCall
+              "optimizeFeasibleSystem: The objective mentions a variable id that the feasible system uses for a slack, artificial or objective variable. Build the feasible system with findFeasibleSolutionReserving, reserving the objective's variables."
+
+      it "is caught by the check on the objective's variables, whatever its id" $ do
+        -- The check of the README's function. Id 2 is the shifted x1, 3 the slack
+        -- variable, 9 is used for nothing. A key with coefficient 0 counts.
+        first <- solveShifted
+        inside <- mapM (optimizeFurther first) [Min x1, Max (M.singleton 1 0)]
+        inside `shouldBe` [Just (Optimal (M.fromList [(1, 2)])), Just (Optimal (M.fromList [(1, 2)]))]
+        mapM_
+          (\furtherObjective -> optimizeFurther first furtherObjective `shouldThrow` notOriginal)
+          [ Max sumBoth
+          , Max (M.fromList [(1, 1), (2, 0)])
+          , Max (M.fromList [(1, 1), (3, -1)])
+          , Max (M.singleton 9 1)
+          ]
+
+      it "is a variable of the problem once the first call mentions it, even with coefficient 0" $ do
+        -- x2 is in no constraint. The first objective declares it with coefficient 0
+        -- and the domain map bounds it, so the shifted x1 takes id 3 and not 2.
+        let declaring = domains [(1, lowerBoundOnly 2), (2, boundedRange 0 4)]
+            firstObjective = Max (M.fromList [(1, 1), (2, 0)])
+        first <- solveWith declaring [firstObjective] [LEQ x1 5]
+        first.originalVars `shouldBe` Set.fromList [1, 2]
+        first.transforms `shouldBe` [Shift 1 3 2, AddUpperBound 2 4]
+        further <- optimizeFurther first (Max sumBoth)
+        further `shouldBe` Just (Optimal (M.fromList [(1, 5), (2, 4)]))
+        both <- solveWith declaring [firstObjective, Max sumBoth] [LEQ x1 5]
+        map (.outcome) both.objectiveResults
+          `shouldBe` map (.outcome) first.objectiveResults ++ maybe [] pure further
+
+      it "without the check, is a non-negative variable in no constraint when its id is used for nothing else" $ do
+        first <- solveShifted
+        first.transforms `shouldBe` [Shift 1 2 2]
+        fmap (\feasible -> (feasible.slackVars, feasible.objectiveVar)) first.feasibleSystem `shouldBe` Just ([3], 4)
+        bounded <- withoutCheck first (Max (M.fromList [(1, 1), (9, -1)]))
+        bounded `shouldBe` Just (Optimal (M.fromList [(1, 5)]))
+        unboundedAbove <- withoutCheck first (Max (M.singleton 9 1))
+        unboundedAbove `shouldBe` Just Unbounded
+        -- x9 is 0 at the optimum. It is no variable of the problem, so it is not reported.
+        atZero <- withoutCheck first (Min (M.singleton 9 1))
+        atZero `shouldBe` Just (Optimal (M.fromList [(1, 2)]))
+
+      it "without the check, is rejected by phase two when its id is the slack or the objective variable's" $ do
+        first <- solveShifted
+        withoutCheck first (Max (M.fromList [(1, 1), (3, -1)])) `shouldThrow` rejection
+        withoutCheck first (Max (M.fromList [(1, 1), (4, -1)])) `shouldThrow` rejection

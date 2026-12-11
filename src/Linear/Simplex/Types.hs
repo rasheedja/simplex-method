@@ -8,6 +8,7 @@
 module Linear.Simplex.Types where
 
 import qualified Data.Map as M
+import Data.Set (Set)
 import GHC.Generics (Generic)
 import Numeric.Natural (Natural)
 
@@ -45,12 +46,22 @@ data ObjectiveResult = ObjectiveResult
   deriving (Show, Read, Eq, Generic)
 
 -- | Complete result of the two-phase simplex method.
--- Contains feasibility information and results for all requested objectives.
+-- Contains feasibility information and results for all requested objectives,
+-- and the two values that relate the feasible system to the problem as given.
 data SimplexResult = SimplexResult
   { feasibleSystem :: Maybe FeasibleSystem
-  -- ^ The feasible system (Nothing if infeasible)
+  -- ^ The feasible system (Nothing if infeasible).
+  -- It is in the transformed variables, see 'transforms'.
   , objectiveResults :: [ObjectiveResult]
   -- ^ Results for each objective (empty if infeasible)
+  , transforms :: [VarTransform]
+  -- ^ The variable transforms applied before solving, as
+  -- 'Linear.Simplex.Solver.TwoPhase.preprocess' returns them.
+  -- Present whether or not the problem is feasible.
+  , originalVars :: Set Var
+  -- ^ The variables of the problem as given:
+  -- 'Linear.Simplex.Solver.TwoPhase.collectAllVars' of the objectives and the constraints.
+  -- Present whether or not the problem is feasible.
   }
   deriving (Show, Read, Eq, Generic)
 

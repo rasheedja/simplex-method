@@ -51,26 +51,26 @@ expectOptimal obj expectedValues expectedObjectiveValue result =
 expectOptimalValues :: SimplexResult -> (VarLitMap -> Expectation) -> Expectation
 expectOptimalValues result check =
   case result of
-    SimplexResult (Just _) [ObjectiveResult _ (Optimal values)] -> check values
+    SimplexResult (Just _) [ObjectiveResult _ (Optimal values)] _ _ -> check values
     _ -> expectationFailure $ "Expected a single optimal objective result, got " ++ show result
 
 -- | Assert the single objective came back unbounded.
 expectUnbounded :: SimplexResult -> Expectation
 expectUnbounded result =
   case result of
-    SimplexResult (Just _) [ObjectiveResult _ Unbounded] -> pure ()
+    SimplexResult (Just _) [ObjectiveResult _ Unbounded] _ _ -> pure ()
     _ -> expectationFailure $ "Expected a single unbounded objective result, got " ++ show result
 
 -- | Assert phase one found no feasible system.
 expectInfeasible :: SimplexResult -> Expectation
 expectInfeasible result =
   case result of
-    SimplexResult Nothing _ -> pure ()
+    SimplexResult Nothing _ _ _ -> pure ()
     _ -> expectationFailure $ "Expected an infeasible system, got " ++ show result
 
 -- | Assert a feasible system with one outcome per check, in objective order.
 expectOutcomes :: [OptimisationOutcome -> Expectation] -> SimplexResult -> Expectation
-expectOutcomes checks (SimplexResult (Just _) results)
+expectOutcomes checks (SimplexResult (Just _) results _ _)
   | length results == length checks =
       sequence_ $ zipWith (\objectiveResult check -> check objectiveResult.outcome) results checks
 expectOutcomes checks result =
