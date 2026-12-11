@@ -22,6 +22,10 @@ jobs:
 
       - name: Enable Nix cache
         uses: DeterminateSystems/magic-nix-cache-action@565684385bcd71bad329742eefe8d12f2e765b39 # v13
+        with:
+          # This repository has no FlakeHub account; without this the action
+          # reports an authentication error on every run.
+          use-flakehub: false
 
       - name: Build and test (cabal)
         run: |
@@ -48,6 +52,10 @@ jobs:
 
       - name: Enable Nix cache
         uses: DeterminateSystems/magic-nix-cache-action@565684385bcd71bad329742eefe8d12f2e765b39 # v13
+        with:
+          # This repository has no FlakeHub account; without this the action
+          # reports an authentication error on every run.
+          use-flakehub: false
 
       - name: Build and test (stack)
         run: nix develop --command make stack-ci
