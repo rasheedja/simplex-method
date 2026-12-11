@@ -14,9 +14,12 @@
 --
 --   * the reported optimum is attained at a feasible point,
 --   * its objective value equals the brute-force optimum computed from the
---     vertices of the feasible polytope (and feasibility agrees), and
+--     vertices of the feasible polytope (and feasibility agrees),
 --   * the result for one objective does not depend on the other objectives
---     requested alongside it.
+--     requested alongside it, and
+--   * a further objective optimised over the returned feasible system, with the
+--     returned transforms and original variables, gets the outcome it gets when
+--     it is requested in the same call.
 --
 -- Every generated variable has a finite domain, so every generated LP is
 -- bounded and the ideal answer is always @Optimal@.
@@ -27,6 +30,7 @@ import Prelude hiding (EQ)
 import Control.Monad.Logger (runNoLoggingT)
 import Data.List (nub, sortOn)
 import qualified Data.Map as M
+import Data.Maybe (listToMaybe)
 import Data.Ratio ((%))
 import qualified Data.Set as Set
 import Test.Hspec (Spec, describe, it, shouldBe)
@@ -48,7 +52,13 @@ import Test.QuickCheck
   , vectorOf
   )
 
-import Linear.Simplex.Solver.TwoPhase (computeObjective, twoPhaseSimplex)
+import Linear.Simplex.Solver.TwoPhase
+  ( applyTransformToObjective
+  , computeObjective
+  , optimizeFeasibleSystem
+  , postprocess
+  , twoPhaseSimplex
+  )
 import Linear.Simplex.Types
   ( ObjectiveFunction (..)
   , ObjectiveResult (..)
@@ -119,6 +129,12 @@ spec = describe "solver answers on small bounded linear programs" $ do
         property $
           \(kase :: IndependenceCase) -> propObjectiveIndependence kase
 
+  describe "a further objective over the returned feasible system" $
+    modifyMaxSuccess (const 300) $
+      it "gets the outcome it gets when it is requested in the same call" $
+        property $
+          \(kase :: IndependenceCase) -> propFurtherObjective kase
+
 -- Properties -----------------------------------------------------------------
 
 -- | Every reported optimal point satisfies the constraints and the domains.
@@ -128,8 +144,8 @@ propFeasibleAnswer lp = ioProperty $ do
   pure $
     counterexample (renderLP lp result) $
       case result of
-        SimplexResult Nothing _ -> property True
-        SimplexResult (Just _) results -> conjoin (map checkResult results)
+        SimplexResult Nothing _ _ _ -> property True
+        SimplexResult (Just _) results _ _ -> conjoin (map checkResult results)
   where
     checkResult (ObjectiveResult obj outcome) = case outcome of
       Unbounded ->
@@ -150,7 +166,7 @@ propOptimalValue lp = ioProperty $ do
   pure $
     counterexample (renderLP lp result) $
       case result of
-        SimplexResult Nothing results ->
+        SimplexResult Nothing results _ _ ->
           conjoin
             [ counterexample
                 ("solver says infeasible, but the brute force found the feasible points " ++ show vertices)
@@ -159,7 +175,7 @@ propOptimalValue lp = ioProperty $ do
                 ("solver says infeasible, but it still returned objective results " ++ show results)
                 (property (null results))
             ]
-        SimplexResult (Just _) results ->
+        SimplexResult (Just _) results _ _ ->
           conjoin
             [ counterexample
                 "solver says feasible, but the brute force found no feasible vertex"
@@ -221,14 +237,47 @@ propObjectiveIndependence (IndependenceCase (lp, o1, o2)) = ioProperty $ do
       )
       (property (outcomeValueOf o2 withBoth == outcomeValueOf o2 withOne))
 
+-- | Optimising a further objective over the feasible system of a result, with
+-- the result's transforms and original variables, gives exactly the outcome
+-- that 'twoPhaseSimplex' gives for that objective in a call with both.
+propFurtherObjective :: IndependenceCase -> Property
+propFurtherObjective (IndependenceCase (lp, o1, o2)) = ioProperty $ do
+  -- Restate the domains again without o2, so that o2 mentions no variable that
+  -- the first call does not have.
+  let padded = padConstraints lp {lpObjectives = [o1]}
+  withOne <- solveLP padded
+  withBoth <- solveLP padded {lpObjectives = [o1, o2]}
+  further <-
+    runNoLoggingT $
+      traverse
+        ( \feasibleSystem -> do
+            let transformedObjective = foldr applyTransformToObjective o2 withOne.transforms
+            outcome <- optimizeFeasibleSystem transformedObjective feasibleSystem
+            pure $ postprocess withOne.originalVars withOne.transforms outcome
+        )
+        withOne.feasibleSystem
+  pure $
+    counterexample
+      ( unlines
+          [ "constraints: " ++ show padded.lpConstraints
+          , "domains: " ++ show (lpDomainMap padded)
+          , "objective 1: " ++ show o1
+          , "objective 2: " ++ show o2
+          , "solving [o1] gave " ++ show withOne
+          , "optimising o2 over its feasible system gave " ++ show further
+          , "solving [o1, o2] gave " ++ show withBoth
+          ]
+      )
+      (property (further == fmap (.outcome) (listToMaybe (drop 1 withBoth.objectiveResults))))
+
 -- | The comparison key for one objective's result: whether the system was
 -- infeasible, whether the objective was unbounded, or the optimal value.
 data OutcomeValue = Infeasible | NoResult | UnboundedValue | OptimalValue SimplexNum
   deriving (Eq, Show)
 
 outcomeValueOf :: ObjectiveFunction -> SimplexResult -> OutcomeValue
-outcomeValueOf _ (SimplexResult Nothing _) = Infeasible
-outcomeValueOf obj (SimplexResult (Just _) results) =
+outcomeValueOf _ (SimplexResult Nothing _ _ _) = Infeasible
+outcomeValueOf obj (SimplexResult (Just _) results _ _) =
   case [valueOf r | r@(ObjectiveResult o _) <- results, o == obj] of
     (value : _) -> value
     [] -> NoResult
