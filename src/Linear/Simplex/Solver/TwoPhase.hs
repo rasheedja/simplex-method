@@ -363,6 +363,7 @@ runPhaseOne reservedVars unsimplifiedSystem = do
 --  We first pass an 'ObjectiveFunction'.
 --  Then, the feasible system in 'Dict' form as well as a list of slack variables, a list artificial variables, and the objective variable.
 --  Returns 'Optimal' with variable values if an optimal solution is found, or 'Unbounded' if the objective is unbounded.
+--  The variable values do not include the objective value: use 'computeObjective' for that.
 optimizeFeasibleSystem :: (MonadLogger m) => ObjectiveFunction -> FeasibleSystem -> m OptimisationOutcome
 optimizeFeasibleSystem objFunction (FeasibleSystem {dict = phase1Dict, ..}) = do
   logMsg LevelInfo $
@@ -380,21 +381,15 @@ optimizeFeasibleSystem objFunction (FeasibleSystem {dict = phase1Dict, ..}) = do
       pure result
   where
     -- Extract basic-variable values directly from the final dictionary.
-    -- Omit slack/artificial variables and restore the minimization objective sign.
+    -- Omit the slack and artificial variables and the objective row: the map
+    -- holds variable values only, and 'computeObjective' gives the objective
+    -- value.
     displayResults :: Dict -> OptimisationOutcome
-    displayResults resultDict = Optimal $ M.mapWithKey valueOf originalRows
+    displayResults resultDict = Optimal $ M.map (.constant) originalRows
       where
         originalRows = M.withoutKeys resultDict excludedVars
 
-        excludedVars = Set.fromList (slackVars ++ artificialVars)
-
-        -- The objective is optimised negated for a minimization, so undo that
-        -- once here, for the objective row only.
-        restoreSign = if isMax objFunction then id else negate
-
-        valueOf var row
-          | var == objectiveVar = restoreSign row.constant
-          | otherwise = row.constant
+        excludedVars = Set.fromList (objectiveVar : slackVars ++ artificialVars)
 
     -- \| The phase-two objective, as a row of the phase-one 'Dict'.
     --
