@@ -40,7 +40,6 @@ module Linear.Simplex.Solver.TwoPhase
 
 import Prelude hiding (EQ)
 
-import Control.Monad (unless)
 import Control.Monad.Logger (LogLevel (LevelDebug, LevelError, LevelInfo), MonadLogger)
 import Data.List (mapAccumL)
 import qualified Data.Map as M
@@ -183,27 +182,29 @@ runPhaseOne reservedVars unsimplifiedSystem = do
                   , artificialVars = artificialVars
                   , objectiveVar = objectiveVar
                   }
-            else do
-              unless (row.constant < 0) $ do
-                let errMsg =
-                      "findFeasibleSolution: Objective RHS is positive after pivoting. This should be impossible. System without artificial vars (in Dict form) "
-                        <> show eliminateArtificialVarsFromPhase1Tableau
-                logMsg LevelError $ Text.pack errMsg
-                error errMsg
-              logMsg LevelInfo $
-                "findFeasibleSolution: Objective RHS not zero after phase 1, thus original tableau is infeasible"
-              logMsg LevelDebug $
-                "findFeasibleSolution: System without artificial vars (in Dict form):\n"
-                  <> Text.pack (prettyShowDict eliminateArtificialVarsFromPhase1Tableau)
-              pure Nothing
+            else
+              if row.constant < 0
+                then do
+                  logMsg LevelInfo $
+                    "findFeasibleSolution: Objective RHS not zero after phase 1, thus original tableau is infeasible"
+                  logMsg LevelDebug $
+                    "findFeasibleSolution: System without artificial vars (in Dict form):\n"
+                      <> Text.pack (prettyShowDict eliminateArtificialVarsFromPhase1Tableau)
+                  pure Nothing
+                else do
+                  let errMsg =
+                        "findFeasibleSolution: Objective RHS is positive after pivoting. This should be impossible. System without artificial vars (in Dict form) "
+                          <> show eliminateArtificialVarsFromPhase1Tableau
+                  logMsg LevelError $ Text.pack errMsg
+                  error errMsg
         Nothing -> do
-          logMsg LevelInfo $
-            "findFeasibleSolution: Infeasible solution found, could not pivot with objective row x"
-              <> showT objectiveVar
-          logMsg LevelDebug $
-            "findFeasibleSolution: System that could not be pivoted (in Dict form):\n"
-              <> Text.pack (prettyShowDict phase1System)
-          pure Nothing
+          -- The phase-one objective is minus a sum of non-negative artificial
+          -- variables, so it is at most zero and cannot be unbounded.
+          let errMsg =
+                "findFeasibleSolution: Objective is unbounded in phase one. This should be impossible. System that could not be pivoted (in Dict form) "
+                  <> show phase1System
+          logMsg LevelError $ Text.pack errMsg
+          error errMsg
   where
     -- Called only after the phase-one optimum has been verified to be zero.
     -- A remaining artificial basic must stay zero in the original problem.
