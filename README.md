@@ -134,7 +134,7 @@ findFeasibleSolutionReserving ::
 Phase one gives ids to its own slack, artificial and objective variables,
 above every id it knows of. `findFeasibleSolution` knows the variables of the
 constraints only. Use it to decide feasibility, or when every objective you
-will optimise mentions only variables of the constraints. When an objective
+will optimize mentions only variables of the constraints. When an objective
 may mention a variable that is in no constraint, use
 `findFeasibleSolutionReserving` and pass the variables of the objectives, so
 that phase one keeps its own ids off them:
@@ -144,7 +144,7 @@ let reserved = collectAllVars objectives []
 mFeasibleSystem <- findFeasibleSolutionReserving reserved constraints
 ```
 
-Phase two optimises one objective over a feasible system:
+Phase two optimizes one objective over a feasible system:
 
 ```haskell
 optimizeFeasibleSystem ::
