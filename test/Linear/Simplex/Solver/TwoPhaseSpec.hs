@@ -985,6 +985,46 @@ spec = do
       )
       cases
 
+  describe "optimizeFeasibleSystem's variable values" $ do
+    -- The map holds variable values only. The solver's objective row used to be
+    -- left in it, keyed by the objective variable's id.
+    let optimizeOver constraints objective = runNoLoggingT $ do
+          mFeasibleSystem <- findFeasibleSolution constraints
+          traverse (\feasible -> (,) feasible <$> optimizeFeasibleSystem objective feasible) mFeasibleSystem
+        x1 = M.singleton 1 1
+
+    it "leave out the objective row of a maximisation" $ do
+      let objective = Max x1
+      actual <- optimizeOver [LEQ x1 5] objective
+      case actual of
+        Just (feasible, Optimal values) -> do
+          feasible.objectiveVar `shouldBe` 3
+          values `shouldBe` M.fromList [(1, 5)]
+          computeObjective objective values `shouldBe` 5
+        _ -> expectationFailure $ "Expected the optimum x1 = 5, got " ++ show (snd <$> actual)
+
+    it "leave out the objective row of a minimisation" $ do
+      -- The row held the objective value with its sign restored, here -5.
+      let objective = Min (M.singleton 1 (-1))
+      actual <- optimizeOver [LEQ x1 5] objective
+      case actual of
+        Just (feasible, Optimal values) -> do
+          feasible.objectiveVar `shouldBe` 3
+          values `shouldBe` M.fromList [(1, 5)]
+          computeObjective objective values `shouldBe` (-5)
+        _ -> expectationFailure $ "Expected the optimum x1 = 5, got " ++ show (snd <$> actual)
+
+    it "leave out the objective row when phase one needed an artificial variable" $ do
+      let objective = Min x1
+      actual <- optimizeOver [GEQ x1 1, LEQ x1 5] objective
+      case actual of
+        Just (feasible, Optimal values) -> do
+          feasible.artificialVars `shouldBe` [4]
+          feasible.objectiveVar `shouldBe` 5
+          values `shouldBe` M.fromList [(1, 1)]
+          computeObjective objective values `shouldBe` 1
+        _ -> expectationFailure $ "Expected the optimum x1 = 1, got " ++ show (snd <$> actual)
+
   describe "constant constraints" $ do
     it "keeps the objective variable's id off a variable that only occurs in a constant constraint" $ do
       -- x7 only occurs in the tautology 0 * x7 <= 1, which phase one drops. The

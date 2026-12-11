@@ -135,6 +135,10 @@ optimizeFeasibleSystem ::
   m OptimisationOutcome
 ```
 
+For an `Optimal` outcome the map holds variable values only. The slack and
+artificial variables and the solver's objective variable are left out; use
+`computeObjective` for the objective value.
+
 ## Example
 
 ```haskell
