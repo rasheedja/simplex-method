@@ -7,7 +7,7 @@ import Prelude hiding (EQ)
 import Data.List (nub, (\\))
 import qualified Data.Map as M
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
-import Test.QuickCheck (Gen, Positive (..), choose, forAll, listOf, property, resize, withMaxSuccess)
+import Test.QuickCheck (Gen, Positive (..), choose, elements, forAll, listOf, property, resize, withMaxSuccess)
 
 import Linear.Simplex.Types
   ( Dict
@@ -95,7 +95,7 @@ genSmallSystem :: Gen [PolyConstraint]
 genSmallSystem = resize 8 $ listOf genConstraint
   where
     genConstraint = do
-      lhsVar <- choose (1, 2)
+      lhsVar <- elements [1, 2]
       rhsOffset <- choose (0, 1 :: Int)
       kindTag <- choose (0, 2 :: Int)
       let lhs = M.fromList [(lhsVar, 1)]
@@ -104,6 +104,12 @@ genSmallSystem = resize 8 $ listOf genConstraint
         0 -> LEQ lhs rhs
         1 -> GEQ lhs rhs
         _ -> EQ lhs rhs
+
+-- | A 'VarLitMapSum' from generated pairs. QuickCheck has no generator for
+--  'Var', so the keys are generated as 'Int's and turned into ids with 'abs':
+--  converting a negative 'Int' to a 'Var' throws.
+varLitMapSumFromPairs :: [(Int, Rational)] -> VarLitMapSum
+varLitMapSumFromPairs pairs = M.fromList [(fromIntegral (abs k), v) | (k, v) <- pairs]
 
 spec :: Spec
 spec = do
@@ -246,10 +252,11 @@ spec = do
         property $
           \(pairs :: [(Int, [(Int, Rational)], Rational)]) ->
             let mkEntry (var, coeffs, c) =
-                  let basicVar = abs var + 1
+                  let basicVar = fromIntegral (abs var + 1)
+                      coeffVar v = fromIntegral (abs v + 1000)
                       -- Ensure no coefficient var clashes with the basic var
-                      safeCoeffs = filter (\(v, _) -> abs v + 1000 /= basicVar) coeffs
-                  in  (basicVar, DictValue {varMapSum = M.fromList (map (\(v, coeff) -> (abs v + 1000, coeff)) safeCoeffs), constant = c})
+                      safeCoeffs = filter (\(v, _) -> coeffVar v /= basicVar) coeffs
+                  in  (basicVar, DictValue {varMapSum = M.fromList (map (\(v, coeff) -> (coeffVar v, coeff)) safeCoeffs), constant = c})
                 dict = M.fromList (map mkEntry pairs)
                 roundTripped = tableauInDictionaryForm (dictionaryFormToTableau dict)
             in  roundTripped == dict
@@ -257,9 +264,9 @@ spec = do
       it "dictionaryFormToTableau . tableauInDictionaryForm is identity for well-formed tableaux" $
         property $
           \(var :: Positive Int, coeffPairs :: [(Positive Int, Rational)], c :: Rational) ->
-            let basicVar = getPositive var
+            let basicVar = fromIntegral (getPositive var)
                 -- Ensure basic var has coefficient 1 (well-formed tableau)
-                otherCoeffs = M.fromList [(getPositive v + basicVar, coeff) | (v, coeff) <- coeffPairs]
+                otherCoeffs = M.fromList [(fromIntegral (getPositive v) + basicVar, coeff) | (v, coeff) <- coeffPairs]
                 lhs = M.insert basicVar 1 otherCoeffs
                 tableau = M.singleton basicVar (TableauRow {lhs = lhs, rhs = c})
                 roundTripped = dictionaryFormToTableau (tableauInDictionaryForm tableau)
@@ -289,23 +296,23 @@ spec = do
       it "is commutative" $
         property $
           \(pairs1 :: [(Int, Rational)], pairs2 :: [(Int, Rational)]) ->
-            let m1 = M.fromList pairs1
-                m2 = M.fromList pairs2
+            let m1 = varLitMapSumFromPairs pairs1
+                m2 = varLitMapSumFromPairs pairs2
             in  combineVarLitMapSums m1 m2 == combineVarLitMapSums m2 m1
 
       it "has empty map as identity" $
         property $
           \(pairs :: [(Int, Rational)]) ->
-            let m = M.fromList pairs
+            let m = varLitMapSumFromPairs pairs
             in  combineVarLitMapSums m M.empty == m
                   && combineVarLitMapSums M.empty m == m
 
       it "is associative" $
         property $
           \(p1 :: [(Int, Rational)], p2 :: [(Int, Rational)], p3 :: [(Int, Rational)]) ->
-            let m1 = M.fromList p1
-                m2 = M.fromList p2
-                m3 = M.fromList p3
+            let m1 = varLitMapSumFromPairs p1
+                m2 = varLitMapSumFromPairs p2
+                m3 = varLitMapSumFromPairs p3
             in  combineVarLitMapSums (combineVarLitMapSums m1 m2) m3
                   == combineVarLitMapSums m1 (combineVarLitMapSums m2 m3)
 
@@ -333,12 +340,12 @@ spec = do
       it "folding a singleton list is identity" $
         property $
           \(pairs :: [(Int, Rational)]) ->
-            let m = M.fromList pairs
+            let m = varLitMapSumFromPairs pairs
             in  foldVarLitMap [m] == m
 
       it "folding two maps equals combineVarLitMapSums" $
         property $
           \(p1 :: [(Int, Rational)], p2 :: [(Int, Rational)]) ->
-            let m1 = M.fromList p1
-                m2 = M.fromList p2
+            let m1 = varLitMapSumFromPairs p1
+                m2 = varLitMapSumFromPairs p2
             in  foldVarLitMap [m1, m2] == combineVarLitMapSums m1 m2

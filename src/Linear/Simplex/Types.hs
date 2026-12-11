@@ -9,9 +9,10 @@ module Linear.Simplex.Types where
 
 import qualified Data.Map as M
 import GHC.Generics (Generic)
+import Numeric.Natural (Natural)
 
--- | Variable identifier
-type Var = Int
+-- | Variable identifier. Variable ids are natural numbers, 0 included.
+type Var = Natural
 
 -- | Numeric type used in this library
 type SimplexNum = Rational
@@ -65,7 +66,7 @@ type VarLitMapSum = VarLitMap
 -- | For specifying constraints in a system.
 --   The LHS is a 'VarLitMapSum', and the RHS, is a 'SimplexNum' number.
 --   LEQ [(1, 2), (2, 1)] 3.5 is equivalent to 2x1 + x2 <= 3.5.
---   Users must only provide positive integer variables.
+--   Variable ids are natural numbers, 0 included.
 --
 --   Example: LEQ [Var "x" 3, Var "y" -1, Var "x" 1] 12.3 is equivalent to 3x + (-y) + x <= 12.3.
 data PolyConstraint

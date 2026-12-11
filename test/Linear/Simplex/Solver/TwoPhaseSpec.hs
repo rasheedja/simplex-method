@@ -1605,6 +1605,27 @@ spec = do
         -- This should be unbounded (no finite optimum exists)
         expectUnbounded actualResult
 
+      it "Min x₀ with x₀ ≥ -7 (variable id 0 is the only variable)" $ do
+        -- Id 0 is a valid variable id. Here it is also the largest id of the
+        -- system, so the fresh variables of its Split are allocated above a real
+        -- id 0, the same value an empty system defaults to.
+        let obj = Min (M.fromList [(0, 1)])
+            constraints = [GEQ (M.fromList [(0, 1)]) (-7)]
+            domainMap = VarDomainMap $ M.fromList [(0, unbounded)]
+        actualResult <- solveWith domainMap [obj] constraints
+        expectOptimal obj (M.fromList [(0, -7)]) (-7) actualResult
+
+      it "Max x₀ with 2x₀ ≤ 10, x₀ ≥ 0 (variable id 0 is the only variable)" $ do
+        -- A non-negative variable needs no fresh variable, so phase one sees a
+        -- real largest id of 0 and must allocate the slack variable above it.
+        -- The coefficient 2 matters: with coefficient 1, a slack variable that
+        -- took id 0 would give the right answer by accident.
+        let obj = Max (M.fromList [(0, 1)])
+            constraints = [LEQ (M.fromList [(0, 2)]) 10]
+            domainMap = VarDomainMap $ M.fromList [(0, nonNegative)]
+        actualResult <- solveWith domainMap [obj] constraints
+        expectOptimal obj (M.fromList [(0, 5)]) 5 actualResult
+
     describe "Two variable systems with unbounded variables" $ do
       it "Max x₁ + x₂ with unbounded vars, -5 ≤ x₁ ≤ 5, -3 ≤ x₂ ≤ 7" $ do
         let obj = Max (M.fromList [(1, 1), (2, 1)])
@@ -2449,63 +2470,63 @@ spec = do
       it "result is non-empty when objective is non-empty" $
         property $
           \(NonEmpty coeffs :: NonEmptyList (Int, Rational)) ->
-            let obj = Max (M.fromList [(abs k `mod` 100 + 1, v) | (k, v) <- coeffs])
+            let obj = Max (M.fromList [(fromIntegral (abs k `mod` 100 + 1), v) | (k, v) <- coeffs])
             in  not (Set.null (collectAllVars [obj] []))
 
       it "result contains all objective variables" $
         property $
           \(vars :: [Int]) ->
             let posVars = filter (> 0) (map abs vars)
-                obj = Max (M.fromList [(v, 1) | v <- take 5 posVars])
+                obj = Max (M.fromList [(fromIntegral v, 1) | v <- take 5 posVars])
             in  all (`Set.member` collectAllVars [obj] []) (M.keys $ case obj of Max m -> m; Min m -> m)
 
     describe "getTransform properties" $ do
       it "NonNegative always produces empty list" $
         property $
           \(nextVar :: Int) (v :: Int) ->
-            getTransform (abs nextVar + 1) (abs v + 1) nonNegative == ([], 0)
+            getTransform (fromIntegral (abs nextVar + 1)) (fromIntegral (abs v + 1)) nonNegative == ([], 0)
 
       it "lowerBoundOnly 0 produces empty list" $
         property $
           \(nextVar :: Int) (v :: Int) ->
-            getTransform (abs nextVar + 1) (abs v + 1) (lowerBoundOnly 0) == ([], 0)
+            getTransform (fromIntegral (abs nextVar + 1)) (fromIntegral (abs v + 1)) (lowerBoundOnly 0) == ([], 0)
 
       it "positive lowerBoundOnly produces Shift with that offset" $
         property $
           \(Positive bound :: Positive Rational) (nextVar :: Int) (v :: Int) ->
-            case getTransform (abs nextVar + 1) (abs v + 1) (lowerBoundOnly bound) of
+            case getTransform (fromIntegral (abs nextVar + 1)) (fromIntegral (abs v + 1)) (lowerBoundOnly bound) of
               ([Shift origVar shiftedVar shiftBy], 1) ->
-                origVar == abs v + 1 && shiftedVar == abs nextVar + 1 && shiftBy == bound
+                origVar == fromIntegral (abs v + 1) && shiftedVar == fromIntegral (abs nextVar + 1) && shiftBy == bound
               _ -> False
 
       it "negative lowerBoundOnly produces Shift" $
         property $
           \(Positive bound :: Positive Rational) (nextVar :: Int) (v :: Int) ->
             let negBound = negate bound
-            in  case getTransform (abs nextVar + 1) (abs v + 1) (lowerBoundOnly negBound) of
-                  ([Shift origVar _ shiftBy], 1) -> origVar == abs v + 1 && shiftBy == negBound
+            in  case getTransform (fromIntegral (abs nextVar + 1)) (fromIntegral (abs v + 1)) (lowerBoundOnly negBound) of
+                  ([Shift origVar _ shiftBy], 1) -> origVar == fromIntegral (abs v + 1) && shiftBy == negBound
                   _ -> False
 
       it "unbounded produces Split" $
         property $
           \(nextVar :: Int) (v :: Int) ->
-            case getTransform (abs nextVar + 1) (abs v + 1) unbounded of
-              ([Split origVar _ _], 2) -> origVar == abs v + 1
+            case getTransform (fromIntegral (abs nextVar + 1)) (fromIntegral (abs v + 1)) unbounded of
+              ([Split origVar _ _], 2) -> origVar == fromIntegral (abs v + 1)
               _ -> False
 
       it "boundedRange produces both lower and upper bound transforms" $
         property $
           \(lower :: Rational) (Positive delta :: Positive Rational) (nextVar :: Int) (v :: Int) ->
             let upper = lower + delta -- ensure upper > lower
-            in  case getTransform (abs nextVar + 1) (abs v + 1) (boundedRange lower upper) of
+            in  case getTransform (fromIntegral (abs nextVar + 1)) (fromIntegral (abs v + 1)) (boundedRange lower upper) of
                   (transforms, _) ->
-                    any (\case AddUpperBound var u -> var == abs v + 1 && u == upper; _ -> False) transforms
+                    any (\case AddUpperBound var u -> var == fromIntegral (abs v + 1) && u == upper; _ -> False) transforms
 
       it "coincident bounds produce a single Fix and consume no fresh variable" $
         property $
           \(fixedValue :: Rational) (nextVar :: Int) (v :: Int) ->
-            getTransform (abs nextVar + 1) (abs v + 1) (boundedRange fixedValue fixedValue)
-              == ([Fix (abs v + 1) fixedValue], 0)
+            getTransform (fromIntegral (abs nextVar + 1)) (fromIntegral (abs v + 1)) (boundedRange fixedValue fixedValue)
+              == ([Fix (fromIntegral (abs v + 1)) fixedValue], 0)
 
     describe "preprocess fresh variable invariance" $ do
       it "fresh variables are above original vars and pairwise distinct" $
@@ -2523,7 +2544,7 @@ spec = do
                   | i `mod` 3 == 0 = (i + 10, nonNegative)
                   | i `mod` 3 == 1 = (i + 10, lowerBoundOnly (negate (abs b + 1)))
                   | otherwise = (i + 10, unbounded)
-                domainEntries = coreEntries ++ zipWith buildExtra [(0 :: Int) ..] (take 5 extraBounds)
+                domainEntries = coreEntries ++ zipWith buildExtra [0 ..] (take 5 extraBounds)
                 allVars = map fst domainEntries
                 domainMap = VarDomainMap $ M.fromList domainEntries
                 obj = Max (M.fromList [(v, 1) | v <- allVars])
