@@ -65,6 +65,13 @@ data SimplexResult = SimplexResult
   }
   deriving (Show, Read, Eq, Generic)
 
+-- | Why 'Linear.Simplex.Solver.TwoPhase.optimizeFurther' did not optimise an objective.
+data FurtherObjectiveError
+  = -- | The objective mentions these variables, and they are not among the
+    -- 'originalVars' of the result. A key with coefficient 0 is a mention.
+    NotOriginalVars (Set Var)
+  deriving (Show, Read, Eq, Generic)
+
 -- | Mapping from variable id to its numeric value/coefficient.
 type VarLitMap = M.Map Var SimplexNum
 
