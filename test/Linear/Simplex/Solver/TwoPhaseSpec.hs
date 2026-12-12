@@ -52,6 +52,7 @@ import Linear.Simplex.Solver.TwoPhase
   , generateTransform
   , getTransform
   , optimizeFeasibleSystem
+  , optimizeFurther
   , pivot
   , postprocess
   , preprocess
@@ -65,6 +66,7 @@ import Linear.Simplex.Types
   ( Dict
   , DictValue (..)
   , FeasibleSystem (..)
+  , FurtherObjectiveError (..)
   , ObjectiveFunction (..)
   , ObjectiveResult (..)
   , OptimisationOutcome (..)
@@ -3088,14 +3090,11 @@ spec = do
         x2 = M.singleton 2 1
         sumBoth = M.fromList [(1, 1), (2, 1)]
         domains = VarDomainMap . M.fromList
-        -- The README's function: optimise a further objective over the feasible
-        -- system of a result, then map the outcome back to the original variables.
-        optimizeFurther :: SimplexResult -> ObjectiveFunction -> IO (Maybe OptimisationOutcome)
-        optimizeFurther result furtherObjective
-          | not (M.keysSet furtherObjective.objective `Set.isSubsetOf` result.originalVars) =
-              error "optimizeFurther: the objective mentions a variable the problem never had"
-          | otherwise = withoutCheck result furtherObjective
-        -- Its three steps without its check, to pin what the check is for.
+        -- 'optimizeFurther', without log output.
+        runFurther ::
+          SimplexResult -> ObjectiveFunction -> IO (Either FurtherObjectiveError (Maybe OptimisationOutcome))
+        runFurther result furtherObjective = runNoLoggingT $ optimizeFurther result furtherObjective
+        -- The three steps of 'optimizeFurther' without its check, to pin what the check is for.
         withoutCheck :: SimplexResult -> ObjectiveFunction -> IO (Maybe OptimisationOutcome)
         withoutCheck result furtherObjective =
           runNoLoggingT $
@@ -3134,16 +3133,16 @@ spec = do
       result <- solveWith (domains [(2, boundedRange 7 7)]) [Max x2] [LEQ x2 5]
       result `shouldBe` SimplexResult Nothing [] [Fix 2 7] (Set.singleton 2)
 
-    describe "optimising a further objective with them gives what twoPhaseSimplex gives for it" $ do
+    describe "optimizeFurther gives a further objective what twoPhaseSimplex gives for it" $ do
       mapM_
         ( \(name, domainMap, constraints, firstObjectives, furtherObjective, expected) ->
             it name $ do
               first <- solveWith domainMap firstObjectives constraints
               both <- solveWith domainMap (firstObjectives ++ [furtherObjective]) constraints
-              further <- optimizeFurther first furtherObjective
-              further `shouldBe` expected
+              further <- runFurther first furtherObjective
+              further `shouldBe` Right expected
               map (.outcome) both.objectiveResults
-                `shouldBe` map (.outcome) first.objectiveResults ++ maybe [] pure further
+                `shouldBe` map (.outcome) first.objectiveResults ++ maybe [] pure expected
         )
         [
           ( "with no transform"
@@ -3247,24 +3246,45 @@ spec = do
       -- x1 >= 2 and x1 <= 5. The shifted x1 takes id 2, the slack variable id 3
       -- and the objective variable id 4.
       let solveShifted = solveWith (domains [(1, lowerBoundOnly 2)]) [Max x1] [LEQ x1 5]
-          notOriginal = errorCall "optimizeFurther: the objective mentions a variable the problem never had"
+          notOriginal = Left . NotOriginalVars . Set.fromList
           rejection =
             errorCall
               "optimizeFeasibleSystem: The objective mentions a variable id that the feasible system uses for a slack, artificial or objective variable. Build the feasible system with findFeasibleSolutionReserving, reserving the objective's variables."
 
-      it "is caught by the check on the objective's variables, whatever its id" $ do
-        -- The check of the README's function. Id 2 is the shifted x1, 3 the slack
-        -- variable, 9 is used for nothing. A key with coefficient 0 counts.
+      it "is rejected by optimizeFurther, whatever its id" $ do
+        -- Id 2 is the shifted x1, 3 the slack variable, 4 the objective variable,
+        -- and 9 is used for nothing.
         first <- solveShifted
-        inside <- mapM (optimizeFurther first) [Min x1, Max (M.singleton 1 0)]
-        inside `shouldBe` [Just (Optimal (M.fromList [(1, 2)])), Just (Optimal (M.fromList [(1, 2)]))]
-        mapM_
-          (\furtherObjective -> optimizeFurther first furtherObjective `shouldThrow` notOriginal)
-          [ Max sumBoth
-          , Max (M.fromList [(1, 1), (2, 0)])
-          , Max (M.fromList [(1, 1), (3, -1)])
-          , Max (M.singleton 9 1)
-          ]
+        rejected <-
+          mapM
+            (runFurther first)
+            [Max sumBoth, Max (M.fromList [(1, 1), (3, -1)]), Min (M.singleton 4 1), Max (M.singleton 9 1)]
+        rejected `shouldBe` [notOriginal [2], notOriginal [3], notOriginal [4], notOriginal [9]]
+
+      it "is rejected when its coefficient is 0" $ do
+        first <- solveShifted
+        rejected <- mapM (runFurther first) [Max (M.fromList [(1, 1), (2, 0)]), Min (M.singleton 9 0)]
+        rejected `shouldBe` [notOriginal [2], notOriginal [9]]
+
+      it "is reported with every other such variable, and with no variable of the problem" $ do
+        first <- solveShifted
+        rejected <- runFurther first (Min (M.fromList [(1, 1), (2, 0), (4, 3), (9, -1)]))
+        rejected `shouldBe` notOriginal [2, 4, 9]
+
+      it "is rejected when the problem is infeasible, where another objective gets no outcome" $ do
+        -- x1 >= 2 and x1 <= 1.
+        first <- solveWith (domains [(1, lowerBoundOnly 2)]) [Max x1] [LEQ x1 1]
+        first.feasibleSystem `shouldBe` Nothing
+        rejected <- runFurther first (Max sumBoth)
+        rejected `shouldBe` notOriginal [2]
+        noOutcome <- mapM (runFurther first) [Min x1, Max (M.singleton 1 0), Max M.empty]
+        noOutcome `shouldBe` [Right Nothing, Right Nothing, Right Nothing]
+
+      it "is the only reason for a rejection: an objective over the variables of the problem is optimised" $ do
+        -- Among them a key with coefficient 0 on a variable of the problem, and no key at all.
+        first <- solveShifted
+        accepted <- mapM (runFurther first) [Min x1, Max (M.singleton 1 0), Max M.empty]
+        accepted `shouldBe` replicate 3 (Right (Just (Optimal (M.fromList [(1, 2)]))))
 
       it "is a variable of the problem once the first call mentions it, even with coefficient 0" $ do
         -- x2 is in no constraint. The first objective declares it with coefficient 0
@@ -3274,11 +3294,11 @@ spec = do
         first <- solveWith declaring [firstObjective] [LEQ x1 5]
         first.originalVars `shouldBe` Set.fromList [1, 2]
         first.transforms `shouldBe` [Shift 1 3 2, AddUpperBound 2 4]
-        further <- optimizeFurther first (Max sumBoth)
-        further `shouldBe` Just (Optimal (M.fromList [(1, 5), (2, 4)]))
+        let expected = Optimal (M.fromList [(1, 5), (2, 4)])
+        further <- runFurther first (Max sumBoth)
+        further `shouldBe` Right (Just expected)
         both <- solveWith declaring [firstObjective, Max sumBoth] [LEQ x1 5]
-        map (.outcome) both.objectiveResults
-          `shouldBe` map (.outcome) first.objectiveResults ++ maybe [] pure further
+        map (.outcome) both.objectiveResults `shouldBe` map (.outcome) first.objectiveResults ++ [expected]
 
       it "without the check, is a non-negative variable in no constraint when its id is used for nothing else" $ do
         first <- solveShifted

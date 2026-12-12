@@ -173,78 +173,90 @@ exists to prevent. A key with coefficient 0 is accepted on any id: it does
 not change the objective.
 
 The objective must be in the variables of the feasible system. The
-`feasibleSystem` of a `SimplexResult` is in the transformed variables, so an
-objective in your own variables has to be transformed first: see the next
+`feasibleSystem` of a `SimplexResult` is in the transformed variables, so for
+an objective in your own variables use `optimizeFurther`: see the next
 section.
 
 ## Optimizing A Further Objective
 
 After `twoPhaseSimplex` has returned, another objective can be optimized over
-the same constraints without solving again. The feasible system of the result
-is in the transformed variables, so the objective is transformed first and the
-outcome is mapped back:
+the same constraints without solving again:
 
 ```haskell
 optimizeFurther ::
   (MonadLogger m) =>
   SimplexResult ->
   ObjectiveFunction ->
-  m (Maybe OptimisationOutcome)
-optimizeFurther (SimplexResult mFeasibleSystem _ transforms originalVars) furtherObjective
-  | not (Map.keysSet (objective furtherObjective) `Set.isSubsetOf` originalVars) =
-      error "optimizeFurther: the objective mentions a variable the problem never had"
-  | otherwise =
-      for mFeasibleSystem $ \feasibleSystem -> do
-        let transformedObjective = foldr applyTransformToObjective furtherObjective transforms
-        outcome <- optimizeFeasibleSystem transformedObjective feasibleSystem
-        pure (postprocess originalVars transforms outcome)
+  m (Either FurtherObjectiveError (Maybe OptimisationOutcome))
+
+data FurtherObjectiveError
+  = NotOriginalVars (Set Var)
 ```
 
-(`for` is from `Data.Traversable`, and `Map` and `Set` are `Data.Map` and
-`Data.Set`; `objective` is exported by `Linear.Simplex.Types` and the other
-functions by `Linear.Simplex.Solver.TwoPhase`.) After the check on the
-objective's variables, which is explained below, the steps are:
+Pass it the result of `twoPhaseSimplex` and the objective, in your own
+variables:
 
-1. Apply every transform to the objective with `applyTransformToObjective`, by
-   a `foldr` over the list. This is the order in which `twoPhaseSimplex`
-   applies them.
-2. Call `optimizeFeasibleSystem` with the transformed objective.
-3. Call `postprocess` with the two stored values. For an `Optimal` outcome it
-   undoes the transforms on the variable map, in the order of the list, and
-   then keeps the original variables only. In the map it is given, a variable
-   that is missing has the value 0.
+```haskell
+optimizeAndPrint :: SimplexResult -> ObjectiveFunction -> IO ()
+optimizeAndPrint result furtherObjective = do
+  further <- runNoLoggingT $ optimizeFurther result furtherObjective
+  case further of
+    Right (Just (Optimal varMap)) -> print varMap
+    Right (Just Unbounded) -> putStrLn "Objective is unbounded"
+    Right Nothing -> putStrLn "System is infeasible"
+    Left (NotOriginalVars vars) -> putStrLn ("Not variables of the problem: " ++ show vars)
+```
 
-The result is `Nothing` when the problem is infeasible. Otherwise it is the
-outcome that `twoPhaseSimplex` gives for the objective when it is passed in the
-same call as the others.
+(`runNoLoggingT` is from `Control.Monad.Logger`; the other names are exported
+by `Linear.Simplex.Solver.TwoPhase` and `Linear.Simplex.Types`.)
 
-That holds for a further objective that mentions only variables of the problem
-as given, and the first guard of the function is there to make sure of it. It
-calls `error` for an objective with a key outside `originalVars`; a key with
-coefficient 0 counts. Keep the check when you write the steps yourself. A
-variable that the problem never had has no transform, and without the check
-one of three things happens. When its id is used for nothing else, it is
-treated as a non-negative variable that is in no constraint, whatever the
-`VarDomainMap` says of it, and it is left out of the result. But the solver
-numbers its own variables from just above the largest id of the problem, so
-the id of a new variable is likely to be one of them. When it is the id of a
-slack, artificial or objective variable, `optimizeFeasibleSystem` calls
-`error`, unless the coefficient is 0. When it is the id of the fresh variable
-of a shifted or split variable, the answer can be wrong, and nothing reports
-it: for `x1 >= 2` and `x1 <= 5`, the three steps give the further objective
-`Max x1 + x2` an optimum at `x1 = 5`, where it is unbounded for a non-negative
-`x2`.
+- `Right (Just outcome)` is the outcome that `twoPhaseSimplex` gives for the
+  objective when it is passed in the same call as the others.
+- `Right Nothing` means that the problem is infeasible.
+- `Left (NotOriginalVars vars)` means that the objective was not optimized,
+  because it mentions a variable that is not in the `originalVars` of the
+  result. `vars` holds every such variable. A key with coefficient 0 counts,
+  and the objective is rejected whether or not the problem is feasible.
 
 A variable is part of the problem when any objective or constraint of the first
 call mentions it, even with coefficient 0. So a variable that a later objective
 will need can be declared in the first call: mention it there, with coefficient
 0 in an objective if nothing else mentions it, and give it its domain in the
-`VarDomainMap`. For `x1 >= 2` and `x1 <= 5` again, a first call with the
-objective `Max x1 + 0·x2` and the domain `0 <= x2 <= 4` makes `x2` an original
-variable, and the function then gives `Max x1 + x2` its optimum, `x1 = 5` and
+`VarDomainMap`. For `x1 >= 2` and `x1 <= 5`, a first call with the objective
+`Max x1 + 0·x2` and the domain `0 <= x2 <= 4` makes `x2` an original variable,
+and `optimizeFurther` then gives `Max x1 + x2` its optimum, `x1 = 5` and
 `x2 = 4`, as `twoPhaseSimplex` does for both objectives in one call. For a
 variable that the first call did not declare, call `twoPhaseSimplex` again with
 every objective.
+
+### What `optimizeFurther` Does
+
+The functions it is made of are exported, so you can write a variant of it. The
+feasible system of the result is in the transformed variables, so the objective
+is transformed first and the outcome is mapped back:
+
+1. Check that every key of the objective is in `originalVars`.
+2. Apply every transform to the objective with `applyTransformToObjective`, by
+   a `foldr` over `transforms`. This is the order in which `twoPhaseSimplex`
+   applies them.
+3. Call `optimizeFeasibleSystem` with the transformed objective.
+4. Call `postprocess originalVars transforms` on the outcome. For an `Optimal`
+   outcome it undoes the transforms on the variable map, in the order of the
+   list, and then keeps the original variables only. In the map it is given, a
+   variable that is missing has the value 0.
+
+Keep the check in a variant. A variable that the problem never had has no
+transform, and without the check one of three things happens. When its id is
+used for nothing else, it is treated as a non-negative variable that is in no
+constraint, whatever the `VarDomainMap` says of it, and it is left out of the
+result. But the solver numbers its own variables from just above the largest id
+of the problem, so the id of a new variable is likely to be one of them. When
+it is the id of a slack, artificial or objective variable,
+`optimizeFeasibleSystem` calls `error`, unless the coefficient is 0. When it is
+the id of the fresh variable of a shifted or split variable, the answer can be
+wrong, and nothing reports it: for `x1 >= 2` and `x1 <= 5`, steps 2 to 4 give
+the further objective `Max x1 + x2` an optimum at `x1 = 5`, where it is
+unbounded for a non-negative `x2`.
 
 ## Example
 

@@ -16,9 +16,10 @@ module Linear.Simplex.Solver.TwoPhase
   , findFeasibleSolutionReserving
   , optimizeFeasibleSystem
   , twoPhaseSimplex
+  , optimizeFurther
   , collectAllVars
   , computeObjective
-  -- For optimising a further objective over the feasible system of a result
+  -- The steps of 'optimizeFurther', for a caller who writes a variant of it
   , applyTransformToObjective
   , postprocess
   -- Internal functions exported for testing
@@ -57,6 +58,7 @@ import Linear.Simplex.Types
   ( Dict
   , DictValue (..)
   , FeasibleSystem (..)
+  , FurtherObjectiveError (..)
   , ObjectiveFunction (..)
   , ObjectiveResult (..)
   , OptimisationOutcome (..)
@@ -453,11 +455,8 @@ optimizeFeasibleSystem objFunction (FeasibleSystem {dict = phase1Dict, ..})
 --   * The feasible system (Nothing if infeasible)
 --   * Results for each objective function (empty if infeasible)
 --   * The transforms that were applied, and the variables of the system as given.
---     With these two, a further objective can be optimised over the feasible system:
---     apply the transforms to it with 'applyTransformToObjective', call
---     'optimizeFeasibleSystem', and map the outcome back with 'postprocess'.
---     The further objective must mention only variables of 'originalVars':
---     with any other variable the answer can be wrong. The README has the recipe.
+--     With these two, 'optimizeFurther' optimises a further objective over the
+--     feasible system, without solving again.
 twoPhaseSimplex ::
   (MonadLogger m) => VarDomainMap -> [ObjectiveFunction] -> [PolyConstraint] -> m SimplexResult
 twoPhaseSimplex domainMap objFunctions constraints = do
@@ -505,6 +504,53 @@ twoPhaseSimplex domainMap objFunctions constraints = do
       objResults <- optimizeAllObjectives originalVars transforms feasibleSystem (zip objFunctions transformedObjs)
       logMsg LevelDebug $ "twoPhaseSimplex: All objective results: " <> showT objResults
       pure $ SimplexResult (Just feasibleSystem) objResults transforms originalVars
+
+-- | Optimise a further objective over the feasible system of a 'SimplexResult' that
+-- 'twoPhaseSimplex' returned, without solving the problem again.
+-- The feasible system is in the transformed variables, so the objective is transformed
+-- first and the outcome is mapped back to the variables of the problem as given.
+-- Returns:
+--
+--   * @Left (NotOriginalVars vars)@ if the objective mentions a variable that is not in
+--     the 'originalVars' of the result. @vars@ holds every such variable. A key with
+--     coefficient 0 is a mention. Nothing is optimised, whether or not the problem is
+--     feasible: such a variable has no transform, and its id may be one the solver gave
+--     to a variable of its own, so the answer could be wrong.
+--   * @Right Nothing@ if the problem is infeasible.
+--   * @Right (Just outcome)@ otherwise. The outcome is the one 'twoPhaseSimplex' gives
+--     for the objective when it is passed in the same call as the others.
+--
+-- A variable is in 'originalVars' when an objective or a constraint of the call of
+-- 'twoPhaseSimplex' mentions it, even with coefficient 0.
+--
+-- The result has to be one that 'twoPhaseSimplex' returned. On any other
+-- 'SimplexResult' the answer means nothing, and the function can call 'error',
+-- as 'optimizeFeasibleSystem' does for an objective that clashes with its ids.
+optimizeFurther ::
+  (MonadLogger m) =>
+  SimplexResult ->
+  ObjectiveFunction ->
+  m (Either FurtherObjectiveError (Maybe OptimisationOutcome))
+optimizeFurther result objFunction
+  | not (Set.null notOriginalVars) = do
+      logMsg LevelInfo $
+        "optimizeFurther: The objective mentions variables that are not variables of the problem: "
+          <> showT (Set.toList notOriginalVars)
+      pure . Left $ NotOriginalVars notOriginalVars
+  | otherwise = case result.feasibleSystem of
+      Nothing -> do
+        logMsg LevelInfo "optimizeFurther: The problem is infeasible, there is no feasible system to optimise over"
+        pure $ Right Nothing
+      Just feasibleSystem -> do
+        -- The order in which 'preprocess' applies the transforms.
+        let transformedObj = foldr applyTransformToObjective objFunction result.transforms
+        logMsg LevelDebug $ "optimizeFurther: Transformed objective: " <> showT transformedObj
+        outcome <- optimizeFeasibleSystem transformedObj feasibleSystem
+        pure . Right . Just $ postprocess result.originalVars result.transforms outcome
+  where
+    -- The variables of the objective that the problem never had.
+    notOriginalVars :: Set Var
+    notOriginalVars = M.keysSet (M.withoutKeys objFunction.objective result.originalVars)
 
 -- | Optimize all objective functions over the given feasible system.
 -- Returns a list of ObjectiveResult, one for each objective function.
