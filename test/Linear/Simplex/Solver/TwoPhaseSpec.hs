@@ -986,8 +986,8 @@ spec = do
       cases
 
   describe "optimizeFeasibleSystem's variable values" $ do
-    -- The map holds variable values only. The solver's objective row used to be
-    -- left in it, keyed by the objective variable's id.
+    -- The map holds variable values only. The solver's objective row, keyed by
+    -- the objective variable's id, is not in it.
     let optimizeOver constraints objective = runNoLoggingT $ do
           mFeasibleSystem <- findFeasibleSolution constraints
           traverse (\feasible -> (,) feasible <$> optimizeFeasibleSystem objective feasible) mFeasibleSystem
