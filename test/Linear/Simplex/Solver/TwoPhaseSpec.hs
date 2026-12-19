@@ -2995,7 +2995,7 @@ spec = do
 
       it "rejects an objective that mentions the slack variable's id" $ do
         -- x2 is in no constraint, so 'findFeasibleSolution' gives its id to the
-        -- slack variable. The answer used to be an optimum; the truth is unbounded.
+        -- slack variable. Reading x2 as the slack gives an optimum; the truth is unbounded.
         mFeasibleSystem <- runNoLoggingT $ findFeasibleSolution [constraint]
         fmap (.slackVars) mFeasibleSystem `shouldBe` Just [2]
         optimizeOver [constraint] unboundedObjective `shouldThrow` rejection
