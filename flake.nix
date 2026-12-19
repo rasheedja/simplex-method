@@ -9,13 +9,25 @@
       let
         pkgs = import nixpkgs { inherit system; };
         hsPkgs = pkgs.haskell.packages.ghc96;
+        stack = pkgs.symlinkJoin {
+          name = "stack";
+          paths = [ pkgs.stack ];
+          nativeBuildInputs = [ pkgs.makeWrapper ];
+          postBuild = ''
+            wrapProgram $out/bin/stack \
+              --add-flags "--no-nix --system-ghc --no-install-ghc"
+          '';
+        };
       in {
         devShells.default = pkgs.mkShell {
+          nativeBuildInputs = [
+            pkgs.pkg-config
+          ];
           buildInputs = [
             # Haskell Tools
             hsPkgs.ghc
             pkgs.cabal-install
-            pkgs.stack
+            stack
             hsPkgs.fourmolu
             hsPkgs.hlint
             hsPkgs.haskell-language-server

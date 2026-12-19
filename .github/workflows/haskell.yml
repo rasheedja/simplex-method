@@ -36,6 +36,8 @@ jobs:
         with:
           ghc-version: ${{ matrix.ghc-version }}
           cabal-version: "3.16.1.0"
+          # The index is updated once, with retries, in its own step below.
+          cabal-update: false
 
       - name: Show toolchain versions
         shell: bash
@@ -47,7 +49,20 @@ jobs:
         run: cabal check
 
       - name: Update cabal package index
-        run: cabal update
+        shell: bash
+        run: |
+          # Hackage and its mirrors fail now and then (e.g. HTTP 403 from a
+          # mirror); retry before failing the job.
+          for attempt in 1 2 3; do
+            if cabal update; then
+              exit 0
+            fi
+            echo "::warning::cabal update failed (attempt $attempt of 3)"
+            if [ "$attempt" -lt 3 ]; then
+              sleep $((attempt * 20))
+            fi
+          done
+          exit 1
 
       - name: Configure the build
         run: |
