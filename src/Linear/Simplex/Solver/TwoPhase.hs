@@ -234,9 +234,6 @@ runPhaseOne reservedVars unsimplifiedSystem = do
 
     -- Slack and artificial variables are allocated from 'maxVar' upwards, so 'maxVar' must be at least
     -- every variable id in the system, including the reserved ids that may only occur in an objective.
-    -- The ids are collected from the system as given, not from 'variableConstraints': a variable
-    -- that only occurs in a dropped constant constraint is still a variable of the caller's, and
-    -- must not share an id with a slack, artificial or objective variable.
     maxVar = fromMaybe 0 $ Set.lookupMax $ reservedVars <> collectAllVars [] unsimplifiedSystem
 
     (systemWithSlackVars, slackVars) = systemInStandardForm variableConstraints maxVar

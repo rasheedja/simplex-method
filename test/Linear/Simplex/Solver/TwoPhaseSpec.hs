@@ -988,9 +988,8 @@ spec = do
   describe "constant constraints" $ do
     it "keeps the objective variable's id off a variable that only occurs in a constant constraint" $ do
       -- x7 only occurs in the tautology 0 * x7 <= 1, which phase one drops. The
-      -- four remaining rows need ids 2 to 6 for their slack and artificial
-      -- variables, so the objective variable used to get id 7 and its value, -1,
-      -- was reported as the value of the non-negative x7.
+      -- slack, artificial and objective variables still get ids above 7, so x7
+      -- keeps its own value, 0, and is absent from the optimal point.
       let domainMap = VarDomainMap (M.fromList [(1, nonNegative), (7, nonNegative)])
           x1 = M.singleton 1 1
           objective = Max (M.singleton 1 (-1))
@@ -1000,10 +999,8 @@ spec = do
 
     it "keeps the objective variable's id off the fresh variable of a shifted variable in a constant constraint" $ do
       -- x7 >= 3 is shifted onto the fresh x8, which like x7 only occurs in the
-      -- dropped tautology. The five remaining rows need ids 2 to 7 for their slack
-      -- and artificial variables, so the objective variable used to get id 8 and
-      -- its value, -1, was read back as x8, reporting x7 = -1 + 3 = 2, below its
-      -- lower bound.
+      -- dropped tautology. The slack, artificial and objective variables get ids
+      -- above 8, so x8 is 0 and x7 is reported at its lower bound, 3.
       let domainMap = VarDomainMap (M.fromList [(1, nonNegative), (7, lowerBoundOnly 3)])
           x1 = M.singleton 1 1
           objective = Max (M.singleton 1 (-1))
@@ -1012,8 +1009,6 @@ spec = do
       expectOptimal objective (M.fromList [(1, 1), (7, 3)]) (-1) result
 
     it "allocates slack, artificial and objective ids above a variable that only occurs in a constant constraint" $ do
-      -- The same rows as the first test of this block: the ids used to be 2 to 5
-      -- for the slack variables, 6 for the artificial one and 7 for the objective.
       let x1 = M.singleton 1 1
           constraints = [LEQ (M.singleton 7 0) 1, GEQ x1 1, LEQ x1 10, LEQ x1 11, LEQ x1 12]
       mFeasibleSystem <- runNoLoggingT $ findFeasibleSolution constraints
