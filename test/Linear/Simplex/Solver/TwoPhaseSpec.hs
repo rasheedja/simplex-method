@@ -23,7 +23,7 @@ import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8)
 import System.Timeout (timeout)
 
-import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)
+import Test.Hspec (Spec, describe, errorCall, expectationFailure, it, shouldBe, shouldSatisfy, shouldThrow)
 import Test.QuickCheck (NonEmptyList (..), Positive (..), property, (==>))
 
 import Linear.Simplex.Prettify (prettyShowObjectiveFunction, prettyShowPolyConstraint, prettyShowVarLitMapSum)
@@ -2979,6 +2979,68 @@ spec = do
       case actual of
         Just Unbounded -> pure ()
         result -> expectationFailure $ "Expected a feasible system with an unbounded objective, got " ++ show result
+
+    describe "optimizeFeasibleSystem over a feasible system found without reserving the objective's variables" $ do
+      let rejection =
+            errorCall
+              "optimizeFeasibleSystem: The objective has a nonzero coefficient on a variable id that the feasible system uses for a slack, artificial or objective variable. Build the feasible system with findFeasibleSolutionReserving, reserving the objective's variables."
+          optimizeOver constraints objective = runNoLoggingT $ do
+            mFeasibleSystem <- findFeasibleSolution constraints
+            traverse (optimizeFeasibleSystem objective) mFeasibleSystem
+          x1 = M.singleton 1 1
+
+      it "rejects a nonzero coefficient on the slack variable's id" $ do
+        -- x2 is in no constraint, so 'findFeasibleSolution' gives its id to the
+        -- slack variable.
+        mFeasibleSystem <- runNoLoggingT $ findFeasibleSolution [constraint]
+        fmap (.slackVars) mFeasibleSystem `shouldBe` Just [2]
+        optimizeOver [constraint] unboundedObjective `shouldThrow` rejection
+
+      it "rejects a nonzero coefficient on the solver's objective variable's id" $ do
+        mFeasibleSystem <- runNoLoggingT $ findFeasibleSolution [constraint]
+        fmap (.objectiveVar) mFeasibleSystem `shouldBe` Just 3
+        optimizeOver [constraint] (Max (M.singleton 3 1)) `shouldThrow` rejection
+
+      it "rejects a nonzero coefficient on an artificial variable's id" $ do
+        mFeasibleSystem <- runNoLoggingT $ findFeasibleSolution [GEQ x1 1]
+        fmap (.artificialVars) mFeasibleSystem `shouldBe` Just [3]
+        optimizeOver [GEQ x1 1] (Max (M.singleton 3 (-1))) `shouldThrow` rejection
+
+      it "accepts coefficient zero on the slack variable's id" $ do
+        mFeasibleSystem <- runNoLoggingT $ findFeasibleSolution [LEQ x1 5]
+        fmap (.slackVars) mFeasibleSystem `shouldBe` Just [2]
+        dense <- optimizeOver [LEQ x1 5] (Max (M.fromList [(1, 1), (2, 0)]))
+        dense `shouldBe` Just (Optimal (M.fromList [(1, 5)]))
+
+      it "accepts coefficient zero on every kind of allocated id" $ do
+        mFeasibleSystem <- runNoLoggingT $ findFeasibleSolution [GEQ x1 1]
+        fmap (\feasible -> (feasible.slackVars, feasible.artificialVars, feasible.objectiveVar)) mFeasibleSystem
+          `shouldBe` Just ([2], [3], 4)
+        allZero <- optimizeOver [GEQ x1 1] (Min (M.fromList [(1, 1), (2, 0), (3, 0), (4, 0)]))
+        allZero `shouldBe` Just (Optimal (M.fromList [(1, 1)]))
+
+      it "rejects a nonzero coefficient on one allocated id next to a zero one on another" $ do
+        optimizeOver [constraint] (Max (M.fromList [(1, 1), (2, 0), (3, 1)])) `shouldThrow` rejection
+
+      it "rejects a nonzero coefficient in a pure monad too, when the outcome is demanded" $ do
+        let feasible =
+              FeasibleSystem
+                { dict = M.fromList [(2, DictValue (M.singleton 1 (-1)) 1)]
+                , slackVars = [2]
+                , artificialVars = []
+                , objectiveVar = 3
+                }
+            outcome = runIdentity $ runNoLoggingT $ optimizeFeasibleSystem unboundedObjective feasible
+        evaluate (length (show outcome)) `shouldThrow` rejection
+
+      it "accepts a variable that is in no constraint and has none of the allocated ids" $ do
+        -- x7 can take any non-negative value.
+        maxFree <- optimizeOver [LEQ x1 5] (Max (M.singleton 7 1))
+        maxFree `shouldBe` Just Unbounded
+        minFree <- optimizeOver [LEQ x1 5] (Min (M.singleton 7 1))
+        minFree `shouldBe` Just (Optimal M.empty)
+        mixed <- optimizeOver [LEQ x1 5] (Max (M.fromList [(1, 1), (7, -1)]))
+        mixed `shouldBe` Just (Optimal (M.fromList [(1, 5)]))
 
     it "reports an unbounded objective through twoPhaseSimplex" $ do
       actual <- runNoLoggingT $ twoPhaseSimplex bothNonNegative [unboundedObjective] [constraint]

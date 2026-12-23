@@ -84,6 +84,8 @@ import Linear.Simplex.Util
 
 -- | Find a feasible solution for the given system of 'PolyConstraint's.
 --  No variable ids are reserved beyond those appearing in the constraints.
+--  To optimise an objective that may mention a variable outside the constraints,
+--  use 'findFeasibleSolutionReserving' instead.
 findFeasibleSolution :: (MonadLogger m) => [PolyConstraint] -> m (Maybe FeasibleSystem)
 findFeasibleSolution = findFeasibleSolutionReserving Set.empty
 
@@ -361,22 +363,41 @@ runPhaseOne reservedVars unsimplifiedSystem = do
 --  Then, the feasible system in 'Dict' form as well as a list of slack variables, a list artificial variables, and the objective variable.
 --  Returns 'Optimal' with variable values if an optimal solution is found, or 'Unbounded' if the objective is unbounded.
 --  The variable values do not include the objective value: use 'computeObjective' for that.
+--
+--  Calls 'error' if the objective has a nonzero coefficient on an id that the feasible system uses for a slack, artificial or objective variable.
+--  That can happen when a variable of the objective is in no constraint. To rule it out, build the feasible system with
+--  'findFeasibleSolutionReserving', passing the objective's variables.
 optimizeFeasibleSystem :: (MonadLogger m) => ObjectiveFunction -> FeasibleSystem -> m OptimisationOutcome
-optimizeFeasibleSystem objFunction (FeasibleSystem {dict = phase1Dict, ..}) = do
-  logMsg LevelInfo $
-    "optimizeFeasibleSystem: Optimizing with objective " <> Text.pack (prettyShowObjectiveFunction objFunction)
-  logMsg LevelDebug $ "optimizeFeasibleSystem: Feasible system (in Dict form):\n" <> Text.pack (prettyShowDict phase1Dict)
-  logMsg LevelDebug "optimizeFeasibleSystem: Pivoting with the back-substituted objective row"
-  mResult <- simplexPivot 1 objectiveVar (M.insert objectiveVar phase2ObjectiveRow phase1Dict)
-  case mResult of
-    Nothing -> do
-      logMsg LevelInfo "optimizeFeasibleSystem: Objective is unbounded (ratio test failed)"
-      pure Unbounded
-    Just resultDict -> do
-      let result = displayResults resultDict
-      logMsg LevelInfo $ "optimizeFeasibleSystem: Found optimal solution: " <> showT result
-      pure result
+optimizeFeasibleSystem objFunction (FeasibleSystem {dict = phase1Dict, ..})
+  | not (M.null clashingTerms) = do
+      let errMsg =
+            "optimizeFeasibleSystem: The objective has a nonzero coefficient on a variable id that the feasible system uses for a slack, artificial or objective variable. Build the feasible system with findFeasibleSolutionReserving, reserving the objective's variables."
+      logMsg LevelError $ Text.pack errMsg <> " Clashing variable ids: " <> showT (M.keys clashingTerms)
+      error errMsg
+  | otherwise = do
+      logMsg LevelInfo $
+        "optimizeFeasibleSystem: Optimizing with objective " <> Text.pack (prettyShowObjectiveFunction objFunction)
+      logMsg LevelDebug $
+        "optimizeFeasibleSystem: Feasible system (in Dict form):\n" <> Text.pack (prettyShowDict phase1Dict)
+      logMsg LevelDebug "optimizeFeasibleSystem: Pivoting with the back-substituted objective row"
+      mResult <- simplexPivot 1 objectiveVar (M.insert objectiveVar phase2ObjectiveRow phase1Dict)
+      case mResult of
+        Nothing -> do
+          logMsg LevelInfo "optimizeFeasibleSystem: Objective is unbounded (ratio test failed)"
+          pure Unbounded
+        Just resultDict -> do
+          let result = displayResults resultDict
+          logMsg LevelInfo $ "optimizeFeasibleSystem: Found optimal solution: " <> showT result
+          pure result
   where
+    -- The terms of the objective on ids that phase one gave to its own slack,
+    -- artificial and objective variables. A term with coefficient 0 is left
+    -- out: it adds nothing to the objective row.
+    clashingTerms :: VarLitMapSum
+    clashingTerms =
+      M.filter (/= 0) $
+        M.restrictKeys objFunction.objective (Set.fromList (objectiveVar : slackVars ++ artificialVars))
+
     -- Extract basic-variable values directly from the final dictionary.
     -- Omit the slack, artificial and objective variables.
     displayResults :: Dict -> OptimisationOutcome
