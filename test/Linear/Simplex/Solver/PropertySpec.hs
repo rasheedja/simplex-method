@@ -17,9 +17,9 @@
 --     vertices of the feasible polytope (and feasibility agrees),
 --   * the result for one objective does not depend on the other objectives
 --     requested alongside it, and
---   * a further objective optimised over the returned feasible system, with the
---     returned transforms and original variables, gets the outcome it gets when
---     it is requested in the same call.
+--   * a further objective optimised with 'optimizeFurther' over the returned
+--     feasible system gets the outcome it gets when it is requested in the same
+--     call.
 --
 -- Every generated variable has a finite domain, so every generated LP is
 -- bounded and the ideal answer is always @Optimal@.
@@ -53,10 +53,8 @@ import Test.QuickCheck
   )
 
 import Linear.Simplex.Solver.TwoPhase
-  ( applyTransformToObjective
-  , computeObjective
-  , optimizeFeasibleSystem
-  , postprocess
+  ( computeObjective
+  , optimizeFurther
   , twoPhaseSimplex
   )
 import Linear.Simplex.Types
@@ -237,9 +235,8 @@ propObjectiveIndependence (IndependenceCase (lp, o1, o2)) = ioProperty $ do
       )
       (property (outcomeValueOf o2 withBoth == outcomeValueOf o2 withOne))
 
--- | Optimising a further objective over the feasible system of a result, with
--- the result's transforms and original variables, gives exactly the outcome
--- that 'twoPhaseSimplex' gives for that objective in a call with both.
+-- | 'optimizeFurther' gives a further objective exactly the outcome that
+-- 'twoPhaseSimplex' gives for that objective in a call with both.
 propFurtherObjective :: IndependenceCase -> Property
 propFurtherObjective (IndependenceCase (lp, o1, o2)) = ioProperty $ do
   -- Restate the domains again without o2, so that o2 mentions no variable that
@@ -247,15 +244,7 @@ propFurtherObjective (IndependenceCase (lp, o1, o2)) = ioProperty $ do
   let padded = padConstraints lp {lpObjectives = [o1]}
   withOne <- solveLP padded
   withBoth <- solveLP padded {lpObjectives = [o1, o2]}
-  further <-
-    runNoLoggingT $
-      traverse
-        ( \feasibleSystem -> do
-            let transformedObjective = foldr applyTransformToObjective o2 withOne.transforms
-            outcome <- optimizeFeasibleSystem transformedObjective feasibleSystem
-            pure $ postprocess withOne.originalVars withOne.transforms outcome
-        )
-        withOne.feasibleSystem
+  further <- runNoLoggingT $ optimizeFurther withOne o2
   pure $
     counterexample
       ( unlines
@@ -264,11 +253,11 @@ propFurtherObjective (IndependenceCase (lp, o1, o2)) = ioProperty $ do
           , "objective 1: " ++ show o1
           , "objective 2: " ++ show o2
           , "solving [o1] gave " ++ show withOne
-          , "optimising o2 over its feasible system gave " ++ show further
+          , "optimizeFurther gave o2 " ++ show further
           , "solving [o1, o2] gave " ++ show withBoth
           ]
       )
-      (property (further == fmap (.outcome) (listToMaybe (drop 1 withBoth.objectiveResults))))
+      (property (further == Right (fmap (.outcome) (listToMaybe (drop 1 withBoth.objectiveResults)))))
 
 -- | The comparison key for one objective's result: whether the system was
 -- infeasible, whether the objective was unbounded, or the optimal value.
