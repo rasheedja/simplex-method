@@ -987,6 +987,27 @@ spec = do
       )
       cases
 
+    it "adds a variable's own coefficient to the one it gets from the row of a basic variable" $ do
+      -- The GEQ row makes x2 basic after phase one: x2 = 1 + x1 + s, where s >= 0 is
+      -- its slack variable. So x1 - 2x2 is -2 - x1 - 2s, which is largest at x1 = 0
+      -- and s = 0, where x2 = 1.
+      let objFunction = Max (M.fromList [(1, 1), (2, -2)])
+      mFeasibleSystem <-
+        runNoLoggingT $ findFeasibleSolution [GEQ (M.fromList [(1, -1), (2, 1)]) 1, LEQ (M.singleton 1 1) 5]
+      case mFeasibleSystem of
+        Nothing -> expectationFailure "The feasible region contains (0, 1)"
+        Just feasibleSystem -> do
+          -- The premise of the test: x2 is basic after phase one, and x1 is not.
+          M.member 2 feasibleSystem.dict `shouldBe` True
+          M.member 1 feasibleSystem.dict `shouldBe` False
+          outcome <- runNoLoggingT $ optimizeFeasibleSystem objFunction feasibleSystem
+          case outcome of
+            Optimal values -> do
+              M.findWithDefault 0 1 values `shouldBe` 0
+              M.findWithDefault 0 2 values `shouldBe` 1
+              computeObjective objFunction values `shouldBe` (-2)
+            Unbounded -> expectationFailure "The objective is at most -2"
+
   describe "optimizeFeasibleSystem's variable values" $ do
     -- The map holds variable values only. The solver's objective row, keyed by
     -- the objective variable's id, is not in it.
