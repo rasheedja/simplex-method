@@ -16,16 +16,17 @@ module Linear.Simplex.Solver.TwoPhase
   , findFeasibleSolutionReserving
   , optimizeFeasibleSystem
   , twoPhaseSimplex
+  , collectAllVars
+  , computeObjective
+  -- For optimising a further objective over the feasible system of a result
+  , applyTransformToObjective
+  , postprocess
   -- Internal functions exported for testing
   , preprocess
-  , postprocess
-  , computeObjective
-  , collectAllVars
   , generateTransform
   , getTransform
   , applyTransforms
   , applyTransform
-  , applyTransformToObjective
   , applyTransformToConstraints
   , applyShiftToObjective
   , applyShiftToConstraint
@@ -448,6 +449,12 @@ optimizeFeasibleSystem objFunction (FeasibleSystem {dict = phase1Dict, ..})
 -- The returned SimplexResult contains:
 --   * The feasible system (Nothing if infeasible)
 --   * Results for each objective function (empty if infeasible)
+--   * The transforms that were applied, and the variables of the system as given.
+--     With these two, a further objective can be optimised over the feasible system:
+--     apply the transforms to it with 'applyTransformToObjective', call
+--     'optimizeFeasibleSystem', and map the outcome back with 'postprocess'.
+--     The further objective must mention only variables of 'originalVars':
+--     with any other variable the answer can be wrong. The README has the recipe.
 twoPhaseSimplex ::
   (MonadLogger m) => VarDomainMap -> [ObjectiveFunction] -> [PolyConstraint] -> m SimplexResult
 twoPhaseSimplex domainMap objFunctions constraints = do
@@ -461,7 +468,8 @@ twoPhaseSimplex domainMap objFunctions constraints = do
     "twoPhaseSimplex: Solving system with domain map " <> showT domainMap
   -- Collect original variables before any transformations. They are needed both
   -- to generate the transforms and to filter the results afterwards, so they are
-  -- collected once here and handed to 'preprocess'.
+  -- collected once here and handed to 'preprocess'. They are returned in the
+  -- result with the transforms, for a caller who optimises a further objective.
   let originalVars = collectAllVars objFunctions constraints
   let (transformedObjs, transformedConstraints, transforms) = preprocess originalVars objFunctions domainMap constraints
   logMsg LevelInfo $
@@ -485,7 +493,7 @@ twoPhaseSimplex domainMap objFunctions constraints = do
   case mFeasibleSystem of
     Nothing -> do
       logMsg LevelInfo "twoPhaseSimplex: No feasible solution found in phase 1"
-      pure $ SimplexResult Nothing []
+      pure $ SimplexResult Nothing [] transforms originalVars
     Just feasibleSystem -> do
       logMsg LevelInfo "twoPhaseSimplex: Feasible system found for transformed system"
       logMsg LevelDebug $
@@ -493,7 +501,7 @@ twoPhaseSimplex domainMap objFunctions constraints = do
           <> Text.pack (prettyShowDict feasibleSystem.dict)
       objResults <- optimizeAllObjectives originalVars transforms feasibleSystem (zip objFunctions transformedObjs)
       logMsg LevelDebug $ "twoPhaseSimplex: All objective results: " <> showT objResults
-      pure $ SimplexResult (Just feasibleSystem) objResults
+      pure $ SimplexResult (Just feasibleSystem) objResults transforms originalVars
 
 -- | Optimize all objective functions over the given feasible system.
 -- Returns a list of ObjectiveResult, one for each objective function.
